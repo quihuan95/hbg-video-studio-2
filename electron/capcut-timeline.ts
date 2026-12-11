@@ -1,9 +1,10 @@
+import { onScreenCues } from "../shared/sections";
 import { randomUUID as id } from "node:crypto";
 import { timeline, type Project } from "../shared/types";
 import { validateTimeline } from "../shared/video";
 import { textSafeZone } from "../shared/framing";
 
-export function capcutTimeline(template: any, p: Project, paths: Map<string,string>, musicDurationMs = 0) {
+export function capcutTimeline(template: any, p: Project, paths: Map<string,string>) {
   validateTimeline(p, !!p.voicePath);
   const draft = structuredClone(template);
   const [width,height] = p.ratio === "9:16" ? [1080,1920] : p.ratio === "1:1" ? [1080,1080] : [1920,1080];
@@ -43,18 +44,14 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
   const body=p.beats.reduce((sum,b)=>sum+b.durationMs,0);
   if(p.outro)visuals.segments.push(segment(material(p.outro,"video",p.outroDurationMs!),body,p.outroDurationMs!,0,"video"));
   if(p.voicePath){const voice=track("audio","ElevenLabs voice");voice.segments.push(segment(material(p.voicePath,"audio",p.voiceDurationMs!),0,p.voiceDurationMs!,0,"audio"));}
-  if(p.musicEnabled !== false && p.musicPath && musicDurationMs > 0) {
-    const music=track("audio","Background music"), mid=material(p.musicPath,"audio",musicDurationMs);
-    for(let start=0;start<body;start+=musicDurationMs) music.segments.push(segment(mid,start,Math.min(musicDurationMs,body-start),0,"audio",p.musicVolume ?? 0.12));
-  }
   const addTexts=(name:string,cues:{text:string;startMs:number;endMs:number}[],y:number,size:number)=>{
     const t=track("text",name);
     const safe=textSafeZone(width);
-    for(const c of cues){if(!c.text.trim())continue;const mid=id();draft.materials.texts.push({id:mid,type:"subtitle",alignment:1,typesetting:0,line_feed:1,line_max_width:safe.ratio,force_apply_line_max_width:true,fixed_width:-1,fixed_height:-1,oneline_cutoff:false,font_size:size,text_color:"#FFFFFF",content:JSON.stringify({text:c.text,styles:[{range:[0,c.text.length],size,fill:{content:{solid:{color:[1,1,1]}}},bold:true}],layer_weight:1}),global_alpha:1,background_alpha:0,check_flag:7});t.segments.push(segment(mid,c.startMs,c.endMs-c.startMs,0,"text",1,y));}
+    for(const c of cues){if(!c.text.trim())continue;const mid=id();draft.materials.texts.push({id:mid,type:"subtitle",alignment:1,typesetting:0,line_feed:1,line_max_width:safe.ratio,force_apply_line_max_width:true,fixed_width:-1,fixed_height:-1,oneline_cutoff:false,font_size:size,text_color:"#FFFFFF",content:JSON.stringify({text:c.text,styles:[{range:[0,c.text.length],size,fill:{content:{solid:{color:[1,1,1]}}},bold:true}],layer_weight:1}),global_alpha:1,background_alpha:0,background_color:"",background_style:0,background_round_radius:0.12,background_height:0.14,background_width:0.14,background_horizontal_offset:0,background_vertical_offset:0,check_flag:7});t.segments.push(segment(mid,c.startMs,c.endMs-c.startMs,0,"text",1,y));}
   };
   addTexts("Subtitles",p.captionCues || timeline(p).map(b=>({text:b.caption,startMs:b.timelineInMs,endMs:b.timelineOutMs})),-0.56,8);
-  addTexts("Overlays",timeline(p).map(b=>({text:b.overlay,startMs:b.timelineInMs,endMs:b.timelineOutMs})),0.3,12);
-  if(p.hotline)addTexts("Hotline",[{text:p.hotline,startMs:0,endMs:body}],-0.4,8);
-  if(p.logo){const logo=track("video","Logo");const seg=segment(material(p.logo,"photo",body),0,body,0,"video",0,0.76);seg.clip!.scale={x:0.25,y:0.25};seg.clip!.transform.x=-0.6;logo.segments.push(seg);}
+  const titles = onScreenCues(p);
+  if(titles.length) addTexts("Text on-screen",titles,0.55,9);
+  if(p.logo){const total=Math.round(p.duration*1000);const logo=track("video","Logo");const seg=segment(material(p.logo,"photo",total),0,total,0,"video",0,0.76);seg.clip!.scale={x:0.25,y:0.25};seg.clip!.transform.x=-0.6;logo.segments.push(seg);}
   return draft;
 }

@@ -123,11 +123,31 @@ dialog.showSaveDialog = async () => ({
   canceled: false,
   filePath: path.join(work, ++saveCount === 1 ? "timeline.json" : "result.mp4"),
 });
+let classifyCalls = 0;
+let guidedAsset;
+const guide = "Vận hành thiết bị: tay thao tác trên bàn điều khiển";
+const reply = value => Response.json({output:[{content:[{type:"output_text", text:JSON.stringify(value)}]}]});
 let voiceRequests = 0;
 let rewriteRequests = 0;
 const originalFetch = global.fetch;
 global.fetch = async (url, options) => {
   if (String(url) === "https://api.openai.com/v1/responses") {
+    const body = JSON.parse(options.body);
+    if (body.text?.format?.name === "shot_analysis") {
+      classifyCalls++;
+      const parts = body.input[0].content;
+      assert.equal(parts.filter(part => part.type === "input_image").length, 2);
+      assert.deepEqual(parts.filter(part => part.type === "input_text").slice(1).map(part => part.text),
+        ["Grid 1/2: timestampMs=[500,1500,2500,3500]", "Grid 2/2: timestampMs=[4500,5500]"]);
+      const libraryMode = parts[0].text.includes("SC05:");
+      assert.ok(libraryMode || parts[0].text.includes(guide));
+      if (libraryMode) assert.ok(parts[0].text.includes("tháo dỡ sau sự kiện"));
+      return reply({description:"Kiểm tra đường truyền ảnh", tags:[libraryMode ? "SC05" : "Vận hành thiết bị"], subjects:[], actions:[], setting:"", angle:"wide", cameraMotion:"unknown", quality:"good", visualIntent:[], uncertainties:[], needsReview:false, complexAction:false, contradiction:false});
+    }
+    if (guidedAsset && (body.input[0].content[0].text.includes(guide) || body.input[0].content[0].text.includes("Kế hoạch:"))) {
+      assert.ok(body.input[0].content[0].text.includes(guidedAsset.id));
+      return reply({beats:[{id:"guided", voice:"Xin chào HBG", caption:"Hello HBG", sceneDescription:"Thiết bị", assetId:guidedAsset.id, durationMs:5000, sourceInMs:0}], flags:[], missingFootage:[]});
+    }
     rewriteRequests++;
     const prompt = JSON.parse(options.body).input[0].content[0].text;
     const text = prompt.includes("rút gọn câu")
@@ -211,7 +231,7 @@ app.on("browser-window-created", (_event, window) => {
           `new Promise((resolve, reject) => { const started = Date.now(); const timer = setInterval(() => { if (${expression}) { clearInterval(timer); resolve(true); } else if(Date.now() - started > 5000) { clearInterval(timer); reject(new Error('UI readiness timeout')); } }, 20); })`,
         );
       await waitFor(
-        `document.querySelector('input')?.value === 'Kiểm tra offline'`,
+        `document.querySelector('.sidebar')?.innerText.includes('Kiểm tra offline')`,
       );
       assert.ok(
         (
@@ -270,6 +290,45 @@ app.on("browser-window-created", (_event, window) => {
       assert.equal(assets.filter((a) => a.thumbnail).length, 2);
       const thumb = assets.find((a) => a.thumbnail).thumbnail;
       console.log("Smoke: checking media protocol");
+      guidedAsset = assets.find(a => a.path === video);
+      const call = (method, ...args) => window.webContents.executeJavaScript(
+        "window.studio." + method + "(..." + JSON.stringify(args) + ")"
+      );
+      await call("saveSettings", {openaiKey:"offline-test-only", elevenKey:"offline-test-only", model:"gpt-4.1-mini", voiceId:"offline-voice", voiceModel:"eleven_multilingual_v2"});
+      const guided = {...project, title:"", id:randomUUID(), sceneGuide:guide, assets:[guidedAsset], beats:[], musicEnabled:false};
+      const analyzed = await call("analyze", guided);
+      const classified = await call("analyzerSnapshot", guide);
+      assert.ok(classified.shots.some(s => s.semantic?.tags.includes("Vận hành thiết bị")));
+      assert.equal((await call("analyzerSnapshot", "Khán giả")).shots.length, 0);
+      const firstCalls = classifyCalls;
+      assert.equal(firstCalls, 1);
+      await call("analyze", guided);
+      assert.equal(classifyCalls, firstCalls);
+      const library = await call("sceneLibrary");
+      assert.ok(library.some(r => r.code === "SC05"));
+      await call("saveSceneLibrary", library);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(work, "userdata","scene-library.json"), "utf8")), library);
+      const coded = {...guided, sceneGuide:undefined, scenePlan:[{name:"Hook",visuals:"Toàn cảnh",voice:"Xin chào HBG",seconds:5,codes:"SC04 / SC05"}]};
+      await call("analyze", coded);
+      const afterClassify = classifyCalls;
+      const built = await call("script", coded);
+      assert.equal(built.beats[0].assetId, guidedAsset.id);
+      assert.deepEqual(built.beats[0].sceneCodes, ["SC04","SC05"]);
+      const other = {...coded, id:randomUUID(), scenePlan:[{...coded.scenePlan[0],codes:"SC01"}]};
+      await call("analyze",other);
+      assert.equal(classifyCalls, afterClassify);
+      assert.match((await call("script",other)).beats[0].missingFootage.reason,/SC01/);
+      const planned = await call("script", analyzed);
+      const withVoice = await call("voice", planned);
+      const draftDir = path.join(work, "draft");
+      fs.mkdirSync(draftDir);
+      fs.writeFileSync(path.join(draftDir,"draft_content.json"), JSON.stringify({id:"offline-draft"}));
+      fs.writeFileSync(path.join(draftDir,"draft_meta_info.json"), "{}");
+      await call("exportCapCut", withVoice, draftDir);
+      const draft = JSON.parse(fs.readFileSync(path.join(draftDir,"draft_content.json")));
+      assert.ok(draft.tracks.some(t => t.name === "ElevenLabs voice" && t.segments.length));
+      assert.ok(draft.tracks.some(t => t.name === "Footage" && t.segments.length));
+      console.log("PASS: guided shot classification, cache isolation, script, voice and editable CapCut tracks (mock providers)");
       const thumbStatus = await window.webContents.executeJavaScript(
         `new Promise(resolve => { const img = new Image(); img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = 'hbg-media://local/' + encodeURIComponent(${JSON.stringify(thumb)}); })`,
       );
@@ -380,13 +439,9 @@ app.on("browser-window-created", (_event, window) => {
         return Math.hypot(re, im) / samples.length;
       };
       assert.ok(
-        amplitude(220) > 8 && amplitude(440) > 100,
-        "Background music and narration must both be audible",
+        amplitude(220) < 8 && amplitude(440) > 100,
+        "Only narration should be audible, including when opening a legacy project with music",
       );
-      const builtin = await window.webContents.executeJavaScript(
-        "window.studio.defaultMusic()",
-      );
-      assert.ok(fs.statSync(builtin).size > 100000);
       console.log(
         "PASS: Electron UI, preload, project storage, recursive import, Unicode paths, corrupt file handling, media allowlist, JSON/SRT, FFmpeg MP4 1080x1920 with audio and captions.",
       );
@@ -521,8 +576,14 @@ app.on("browser-window-created", (_event, window) => {
       );
       assert.ok(fs.statSync(withoutMusic.output).size > 1000);
       console.log(
-        "PASS: automatic narration expansion/shortening, tempo/timestamp fit, built-in and custom background music, outro audio isolation",
+        "PASS: automatic narration expansion/shortening, tempo/timestamp fit, voice-only mix, outro audio isolation",
       );
+      await call("deleteProject", project.id);
+      assert.ok(!(await call("load")).some(p => p.id === project.id));
+      await assert.rejects(call("save", project), /đã được xóa/);
+      assert.ok((await call("load")).some(p => p.id === guided.id));
+      assert.ok(fs.existsSync(video) && fs.existsSync(withoutMusic.output));
+      console.log("PASS: project deletion persists, blocks stale saves and keeps source and output files");
       console.log("Smoke artifacts:", work);
       clearTimeout(timeout);
       app.exit(0);

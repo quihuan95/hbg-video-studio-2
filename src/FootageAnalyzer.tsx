@@ -1,11 +1,16 @@
+import {libraryGuide,type SceneDefinition} from "../shared/scene-library";
 import { ShotVideo } from "./ShotVideo";
 import React, { useEffect, useState } from "react";
+import { Pause, Play, X } from "lucide-react";
 import type { Project, StudioApi } from "../shared/types";
-import { optionsSchema, type AnalyzerSnapshot, type Shot } from "../shared/analyzer";
+import { matchingLabels, sceneLabels, usableForScript, optionsSchema, type AnalyzerSnapshot, type Shot } from "../shared/analyzer";
 
-export function FootageAnalyzer({ api, project, busy }: { api?: StudioApi; project: Project; busy: boolean }) {
+export function FootageAnalyzer({ api, project, busy, library }: { library: SceneDefinition[]; api?: StudioApi; project: Project; busy: boolean }) {
+  const legacy = project.scenePlan?.length ? undefined : project.sceneGuide;
+  const guide = legacy || libraryGuide(library);
   const [data, setData] = useState<AnalyzerSnapshot>();
   const [options] = useState(() => optionsSchema.parse({}));
+  const [label, setLabel] = useState("");
   const [query, setQuery] = useState("");
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState("");
@@ -14,10 +19,10 @@ export function FootageAnalyzer({ api, project, busy }: { api?: StudioApi; proje
   const [confirming, setConfirming] = useState<string>();
   const refresh = () => {
     if (!api?.analyzerSnapshot) { setMessage("Hãy đóng và mở lại ứng dụng để nạp Footage Analyzer mới."); return; }
-    api.analyzerSnapshot().then(setData).catch(e => setMessage(e.message));
+    api.analyzerSnapshot(legacy).then(setData).catch(e => setMessage(e.message));
   };
-  useEffect(() => { refresh(); }, []);
-  useEffect(() => api?.onProgress(p => { if (p.stage === "analyze") { setMessage(p.message); refresh(); } }), [api]);
+  useEffect(() => { setData(undefined); setLabel(""); setSelected(undefined); refresh(); }, [project.id, guide]);
+  useEffect(() => api?.onProgress(p => { if (p.stage === "analyze") { setMessage(p.message); refresh(); } }), [api, project.id, guide]);
   async function run(id?: string) {
     if (!api) return;
     setRunning(true); setMessage("");
@@ -25,18 +30,31 @@ export function FootageAnalyzer({ api, project, busy }: { api?: StudioApi; proje
     catch (e) { setMessage((e as Error).message); }
     finally { setRunning(false); refresh(); }
   }
-  const shots = data?.shots.filter(s => project.assets.some(a => a.path === s.file) && (!query || (s.file + JSON.stringify(s.semantic || {})).toLocaleLowerCase().includes(query.toLocaleLowerCase()))) || [];
+  const projectShots = data?.shots.filter(s => project.assets.some(a => a.path === s.file)) || [];
+  const shots = projectShots.filter(s => (!label || matchingLabels(guide, s).includes(label)) && (!query || (s.file + JSON.stringify(s.semantic || {})).toLocaleLowerCase().includes(query.toLocaleLowerCase()))) || [];
   return <section className="card" style={{ marginBottom: 20 }}>
     <div className="footage-library-heading">
-      <div><h2>Footage đã phân tích</h2><p className="muted">Chọn một video để xem nội dung và kiểm tra phân tích.</p></div>
+      <div>
+        <h2>Phân cảnh trong footage</h2>
+        <p className="muted">
+          Đã nhập {project.assets.filter(a => a.kind === "video").length} video và {project.assets.filter(a => a.kind === "image" && !a.placeholder).length} ảnh.
+          {data && ` Đang hiển thị ${shots.length}/${projectShots.length} phân cảnh.`}
+        </p>
+      </div>
       <button className="primary" disabled={running || busy || !project.assets.length} onClick={() => run()}>{running ? "Đang phân tích…" : "Phân tích footage"}</button>
     </div>
-    {running && <div className="export-actions">
-      <button className="secondary" onClick={() => api?.analyzerControl("pause").then(() => setMessage("Tạm dừng sau bước hiện tại."))}>Tạm dừng</button>
-      <button className="secondary" onClick={() => api?.analyzerControl("resume")}>Tiếp tục</button>
-      <button className="secondary" onClick={() => api?.analyzerControl("cancel")}>Hủy</button>
+    {running && <div className="analyzer-controls">
+      <button className="analyzer-pause" onClick={() => api?.analyzerControl("pause").then(() => setMessage("Tạm dừng sau bước hiện tại."))}><Pause size={16} />Tạm dừng</button>
+      <button className="analyzer-resume" onClick={() => api?.analyzerControl("resume")}><Play size={16} />Tiếp tục</button>
+      <button className="analyzer-cancel" onClick={() => api?.analyzerControl("cancel")}><X size={16} />Hủy</button>
     </div>}
     {message && <p role="status">{message}</p>}
+    {sceneLabels(guide).length > 0 && <label>Loại phân cảnh cần tìm
+      <select value={label} onChange={e => setLabel(e.target.value)}>
+        <option value="">Tất cả phân cảnh</option>
+        {sceneLabels(guide).map(name => <option key={name} value={name}>{name} {library.find(row=>row.code===name)?.group} ({projectShots.filter(s => usableForScript(s) && matchingLabels(guide, s).includes(name)).length} đoạn đủ rõ)</option>)}
+      </select>
+    </label>}
     <input placeholder="Tìm shot theo nội dung, tags, hành động…" value={query} onChange={e => setQuery(e.target.value)} />
     <div className="footage-library-grid">
       {shots.map(s => <button key={s.id} className={`footage-library-tile ${selected === s.id ? "is-selected" : ""}`} onClick={() => setSelected(s.id)} aria-label={`Xem ${s.file.split(/[\\/]/).pop()}, ${(s.startMs/1000).toFixed(1)} giây`}>
@@ -45,6 +63,7 @@ export function FootageAnalyzer({ api, project, busy }: { api?: StudioApi; proje
           <span className="footage-library-play">▶</span>
           <span className="footage-library-duration">{((s.endMs-s.startMs)/1000).toFixed(1)}s</span>
         </div>
+        {s.semantic && <span>{(matchingLabels(guide, s).join(" · ") || s.semantic.tags.slice(0, 3).join(" · "))}</span>}
         <strong>{s.file.split(/[\\/]/).pop()}</strong>
         <span>{(s.startMs/1000).toFixed(1)}–{(s.endMs/1000).toFixed(1)}s · {s.verified ? "✓ Đã xác nhận" : s.semantic ? "Đã phân tích" : "Chờ phân tích"}</span>
       </button>)}

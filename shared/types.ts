@@ -13,6 +13,9 @@ export interface Asset {
   description?: string;
 }
 export interface Beat {
+  planSegment?: string;
+  sceneCodes?: string[];
+  sectionStart?: boolean;
   usePlaceholder?: boolean;
   placeholderSource?: { assetId: string; sourceInMs: number };
   sceneDescription?: string;
@@ -27,8 +30,13 @@ export interface Beat {
   sourceInMs: number;
 }
 export interface Project {
+  keywordOpacity?: number;
+  keywordSoundEnabled?: boolean;
+  keywordSoundPath?: string;
   backgroundFill?: "crop" | "blur";
   useFootagePlaceholders?: boolean;
+  scenePlan?: import("./scene-library").PlanRow[];
+  sceneGuide?: string;
   scriptInput?: string;
   allowIllustrativeFootage?: boolean;
   requireMatchingFootage?: boolean;
@@ -36,12 +44,12 @@ export interface Project {
   version: 1;
   id: string;
   title: string;
-  category: Category;
-  objective: string;
-  audience: string;
+  category?: Category;
+  objective?: string;
+  audience?: string;
   duration: number;
   ratio: "9:16" | "1:1" | "16:9";
-  cta: string;
+  cta?: string;
   hotline: string;
   assets: Asset[];
   beats: Beat[];
@@ -90,31 +98,41 @@ export interface Progress {
   percent: number;
 }
 export interface StudioApi {
-  analyzerSnapshot(): Promise<import("./analyzer").AnalyzerSnapshot>;
+  sceneLibrary(): Promise<import("./scene-library").SceneDefinition[]>;
+  saveSceneLibrary(rows: import("./scene-library").SceneDefinition[]): Promise<import("./scene-library").SceneDefinition[]>;
+  analyzerSnapshot(guide?: string): Promise<import("./analyzer").AnalyzerSnapshot>;
+  scenePreview(request: { file:string; startMs:number; durationMs:number; ratio?:Project["ratio"]; fill?:Project["backgroundFill"] }): Promise<{file:string; durationMs:number}>;
   shotPreview(id: string): Promise<string>;
-  scenePreview(request: { file: string; startMs: number; durationMs: number }): Promise<string>;
+  fillMissingScenes(project: Project): Promise<{project:Project; filled:number; remaining:number; missing:number[]}>;
+  reviewSceneShot(project: Project, beatId: string, shotId: string): Promise<{matches: boolean; reason: string}>;
+  analyzeSceneFile(project: Project, assetId: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerRun(project: Project, options: import("./analyzer").AnalyzerOptions, shotId?: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerControl(action: "pause" | "resume" | "cancel"): Promise<void>;
   analyzerEdit(id: string, patch: { startMs: number; endMs: number; description: string; tags: string[]; confirmedContext: string; verified: boolean }): Promise<void>;
   analyzerExport(project: Project): Promise<string | undefined>;
   load(): Promise<Project[]>;
+  deleteProject(id: string): Promise<void>;
   save(project: Project): Promise<void>;
   importFootage(singleFile?: boolean): Promise<Asset[]>;
-  selectFile(kind: "logo" | "outro" | "music"): Promise<string | undefined>;
+  selectFile(kind: "logo" | "outro"): Promise<string | undefined>;
   outroInfo(file: string): Promise<number>;
-  defaultMusic(): Promise<string>;
   settings(): Promise<SettingsStatus>;
+  savedOpenAIKey(): Promise<string>;
+  savedElevenLabsKey(): Promise<string>;
   saveSettings(settings: Settings): Promise<SettingsStatus>;
   exportSettings(settings: Settings, includeKeys: boolean): Promise<string | undefined>;
   importSettings(): Promise<SettingsStatus | undefined>;
   analyze(project: Project): Promise<Project>;
-  script(project: Project): Promise<Project>;
+  applyPlan(project: Project): Promise<Project>;
+  translateCaptions(project: Project): Promise<Project>;
   preparePlaceholders(project: Project): Promise<Project>;
   voice(project: Project): Promise<Project>;
   render(project: Project): Promise<Project>;
   saveVideoCopy(project: Project): Promise<Project>;
   exportPlan(project: Project): Promise<string | undefined>;
-  exportCapCut(project: Project, destination: string): Promise<string>;
+  chooseCapCutDraft(existing?: string): Promise<string | undefined>;
+  exportCapCut(project: Project, destination?: string): Promise<string>;
+  jobActive(): Promise<boolean>;
   cancel(): Promise<void>;
   reveal(path: string): Promise<void>;
   onProgress(callback: (progress: Progress) => void): () => void;
@@ -124,12 +142,8 @@ export const createProject = (): Project => ({
   version: 1,
   id: crypto.randomUUID(),
   title: "",
-  category: "event",
-  objective: "",
-  audience: "",
   duration: 52,
   ratio: "9:16",
-  cta: "Theo dõi The HBG Official",
   hotline: "",
   assets: [],
   beats: [],

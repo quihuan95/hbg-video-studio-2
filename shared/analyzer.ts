@@ -1,5 +1,5 @@
 import { z } from "zod";
-export const PIPELINE = "hbg-hybrid-v1";
+export const PIPELINE = "hbg-grid-1fps-v2";
 export const optionsSchema = z.object({
   limitsEnabled: z.boolean().default(false),
   maxFrames: z.number().int().min(1).max(500).default(100),
@@ -7,9 +7,6 @@ export const optionsSchema = z.object({
   maxUsd: z.number().positive().max(1000).default(1),
   inputRate: z.number().positive().max(1000).default(1),
   outputRate: z.number().positive().max(1000).default(4),
-  windowSeconds: z.number().min(3).max(60).default(15),
-  maxFramesPerShot: z.number().int().min(3).max(24).default(12),
-  advanced: z.boolean().default(true),
 });
 export type AnalyzerOptions = z.infer<typeof optionsSchema>;
 export const semanticSchema = z.object({
@@ -19,11 +16,22 @@ export const semanticSchema = z.object({
   visualIntent: z.array(z.string()), uncertainties: z.array(z.string()),
   needsReview: z.boolean(), complexAction: z.boolean(), contradiction: z.boolean(),
 });
+export function sceneLabels(guide = ""): string[] {
+  return [...new Set(guide.split(/\r?\n/).map(line => line.split(":", 1)[0].trim()).filter(Boolean))];
+}
+
+export function matchingLabels(guide: string | undefined, shot: Shot): string[] {
+  const tags = new Set(shot.semantic?.tags.map(tag => tag.trim().toLocaleLowerCase("vi")));
+  return sceneLabels(guide).filter(label => tags.has(label.toLocaleLowerCase("vi")));
+}
+
 export type Semantic = z.infer<typeof semanticSchema>;
 export interface Shot {
   sceneId?: string;
   id: string; hash: string; file: string; startMs: number; endMs: number;
-  frames: { path: string; timestampMs: number; blur: number; duplicate: boolean; informative: boolean }[];
+  frames: { path: string; timestampMs: number; blur: number; informative: boolean }[];
+  grids: { path: string; timestampsMs: number[] }[];
+  sampleStartMs: number; sampleEndMs: number; missingSamplesMs: number[];
   status: string; semantic?: Semantic; model?: string; error?: string;
   confirmedContext?: string; verified?: boolean; pass: number;
 }

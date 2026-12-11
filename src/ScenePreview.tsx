@@ -1,35 +1,40 @@
-import React, { useEffect, useState } from "react";
-import type { Asset, Beat, StudioApi } from "../shared/types";
+import React, {useState} from "react";
+import type {Asset,Project} from "../shared/types";
 
-export function ScenePreview({ api, asset, beat }: { api?: StudioApi; asset?: Asset; beat: Beat }) {
-  const [source, setSource] = useState("");
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const available = !!asset && !asset.error && !beat.missingFootage;
-  useEffect(() => {
-    let active = true;
-    setSource("");
+interface Props { asset?: Asset; start:number; duration:number; ratio?:Project["ratio"]; fill?:Project["backgroundFill"] }
+
+export function ScenePreview(props:Props) {
+  if (!props.asset || props.asset.error) return null;
+  return <Player key={JSON.stringify([props.asset.path,props.start,props.duration,props.ratio,props.fill])} {...props} asset={props.asset} />;
+}
+
+function Player({asset,start,duration,ratio,fill}:Props & {asset:Asset}) {
+  const [clip,setClip] = useState<{file:string;durationMs:number}>();
+  const [loading,setLoading] = useState(false);
+  const [error,setError] = useState("");
+  async function open() {
     setError("");
-    if (!available || !asset) return;
-    const media = (file: string) => `hbg-media://local/${encodeURIComponent(file)}`;
-    if (asset.kind === "image") { setSource(media(asset.path)); return; }
-    if (!api?.scenePreview) {
-      setError("Hãy đóng và mở lại ứng dụng để nạp trình xem video mới.");
-      return;
-    }
-    api.scenePreview({ file: asset.path, startMs: beat.sourceInMs, durationMs: beat.durationMs })
-      .then(file => { if (active) setSource(media(file)); })
-      .catch((e: Error) => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, [api, available, asset?.path, asset?.kind, beat.sourceInMs, beat.durationMs, attempt]);
-  if (!available || !asset) return <div className="scene-preview-empty">Chọn footage để xem trước phân cảnh này.</div>;
-  return <figure className="scene-preview">
-    {error ? <div role="alert"><p>{error}</p><button className="secondary" onClick={() => setAttempt(n => n + 1)}>Thử lại</button></div> :
-      !source ? <div className="scene-preview-empty" role="status">Đang chuẩn bị video xem trước…</div> :
-      asset.kind === "image" ? <img src={source} alt={asset.name} onError={() => setError("Không đọc được ảnh nguồn.")} /> :
-      <video key={source} src={source} controls preload="metadata" playsInline
-        aria-label={`Xem trước ${asset.name}`}
-        onError={() => setError("Không phát được bản xem trước. Hãy thử lại hoặc kiểm tra file nguồn.")} />}
-    <figcaption>{asset.name} · {(beat.sourceInMs / 1000).toFixed(2)}–{((beat.sourceInMs + beat.durationMs) / 1000).toFixed(2)}s · Preview footage nguồn</figcaption>
-  </figure>;
+    setLoading(true);
+    try {
+      if (asset.kind === "image") setClip({file:asset.path,durationMs:duration});
+      else {
+        // A running Electron main process can outlive a renderer update.
+        const result: string | {file:string; durationMs:number} = await window.studio!.scenePreview({file:asset.path,startMs:start,durationMs:duration,ratio,fill});
+        if (typeof result === "string") setClip({file:result,durationMs:duration});
+        else if (result?.file) setClip(result);
+        else throw new Error("Ứng dụng chưa trả về file xem trước.");
+      }
+    } catch(e) { setError((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /,"")); }
+    finally { setLoading(false); }
+  }
+  const url = clip && "hbg-media://local/"+encodeURIComponent(clip.file);
+  return <div className="scene-player">
+    <button type="button" className="secondary" disabled={loading} onClick={clip ? ()=>{setClip(undefined);setError("");} : open}>
+      {loading ? "Đang chuẩn bị…" : clip ? "Đóng xem trước" : error ? "Thử xem lại" : "Xem đoạn"}
+    </button>
+    {error && <p role="alert">{error}</p>}
+    {clip && url && (asset.kind === "image" ? <img src={url} alt={asset.name}/> :
+      <video src={url} controls autoPlay playsInline aria-label={asset.name} onError={()=>{setClip(undefined);setError("Không phát được video xem trước.");}} />)}
+    {clip && clip.durationMs < duration && <p>Đoạn nguồn còn {(clip.durationMs/1000).toFixed(3)} giây. Cảnh trên timeline dài {(duration/1000).toFixed(3)} giây.</p>}
+  </div>;
 }

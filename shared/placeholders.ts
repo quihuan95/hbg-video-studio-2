@@ -28,7 +28,7 @@ export async function applyPlaceholders(p: Project, create: (scene: number) => P
     if (asset && !asset.placeholder && !asset.error) beat.placeholderSource = { assetId: asset.id, sourceInMs: beat.sourceInMs };
     const placeholder = await create(index + 1);
     p.assets.push(placeholder);
-    beat.placeholderFor = beat.missingFootage || { suggestedFootage: beat.overlay || beat.voice, reason: "Chưa có footage.", reanalyzeSuggestion: "" };
+    beat.placeholderFor = beat.missingFootage || { suggestedFootage: beat.sceneDescription || beat.voice, reason: "Chưa có footage.", reanalyzeSuggestion: "" };
     beat.assetId = placeholder.id;
     beat.sourceInMs = 0;
     delete beat.missingFootage;

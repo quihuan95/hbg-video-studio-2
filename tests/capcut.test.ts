@@ -24,7 +24,8 @@ test("CapCut applies the 860px safe text width to every text track",()=>{
  p.beats=[{id:"b",assetId:"a",durationMs:5000,sourceInMs:0,voice:"",caption:"Phụ đề rất dài tiếng Việt có dấu và English captions ".repeat(10),overlay:"Thẻ từ khóa dài ".repeat(10)}];
  const d=capcutTimeline({},p,new Map([["a.mp4","copied.mp4"]]));
  assert.deepEqual(textSafeZone(1080),{left:110,right:970,width:860,ratio:860/1080});
- assert.equal(d.materials.texts.length,3);
+ assert.equal(d.materials.texts.length,1);
+ assert.ok(!d.tracks.some((t:any)=>t.name==="Hotline"));
  for(const m of d.materials.texts){assert.equal(m.type,"subtitle");assert.equal(m.line_max_width,860/1080);assert.equal(m.force_apply_line_max_width,true);assert.equal(m.oneline_cutoff,false);}
  assert.equal(JSON.parse(d.materials.texts[0].content).text,p.beats[0].caption);
  for(const t of d.tracks.filter((t:any)=>t.type==="text")) for(const s of t.segments){assert.equal(s.clip.transform.x,0);assert.equal(s.clip.scale.x,1);}

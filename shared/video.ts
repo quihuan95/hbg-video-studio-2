@@ -19,13 +19,40 @@ export function fitVoiceTimeline(p: Project): void {
     );
   if (!p.captionCues || p.captionCues.length !== p.beats.length)
     throw new Error("Thiếu alignment để căn timeline.");
-  for (let i = 0; i < p.beats.length; i++) {
-    const start = i === 0 ? 0 : p.captionCues[i].startMs;
-    const end = i + 1 < p.beats.length ? p.captionCues[i + 1].startMs : bodyMs;
-    if (end - start < 100 || p.captionCues[i].endMs > end)
-      throw new Error("Lời đọc vượt phần nội dung trước outro.");
-    p.beats[i].durationMs = end - start;
+  const cues = p.captionCues;
+  const assets = new Map(p.assets.map(asset => [asset.id, asset]));
+  const capacity = p.beats.map(beat => {
+    const asset = assets.get(beat.assetId);
+    return asset?.kind === "video" ? asset.durationMs - beat.sourceInMs : bodyMs;
+  });
+  // A cut can move inside the silence between captions. Reserve enough source
+  // for subsequent cuts before choosing the boundary nearest the next cue.
+  const earliest = new Array<number>(cues.length + 1);
+  const latest = new Array<number>(cues.length + 1);
+  earliest[cues.length] = latest[cues.length] = bodyMs;
+  for (let i = cues.length - 1; i >= 0; i--) {
+    earliest[i] = Math.max(i ? cues[i-1].endMs : 0, earliest[i+1] - capacity[i]);
+    latest[i] = Math.min(i ? cues[i].startMs : 0, latest[i+1] - 100);
+    if (capacity[i] < 100 || earliest[i] > latest[i] || cues[i].endMs > bodyMs)
+      throw new Error(`Không thể căn hình theo voice ở cảnh ${i+1}. Hãy chọn đoạn nguồn dài hơn hoặc chỉnh lời đọc.`);
   }
+  let start = 0;
+  for (let i = 0; i < cues.length; i++) {
+    const end = Math.min(latest[i+1], start + capacity[i]);
+    p.beats[i].durationMs = end - start;
+    start = end;
+  }
+}
+
+export function repairAlignedSourceOverrun(p: Project): boolean {
+  if (!p.voicePath || p.voiceSignature !== voiceSignature(p) || !p.captionCues?.length) return false;
+  const overrun = p.beats.some(b => {
+    const a = p.assets.find(asset => asset.id === b.assetId);
+    return a?.kind === "video" && b.sourceInMs + b.durationMs > a.durationMs;
+  });
+  if (!overrun) return false;
+  fitVoiceTimeline(p);
+  return true;
 }
 
 export function validateTimeline(project: Project, requireVoice = false): void {

@@ -1,3 +1,6 @@
+import { SceneLibrary, ScenePlan } from "./SceneLibrary";
+import { defaultLibrary } from "../shared/scene-library";
+import { ScenePreview } from "./ScenePreview";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,6 +24,7 @@ import {
   ShieldCheck,
   Sparkles,
   Subtitles,
+  Trash2,
   Upload,
   WandSparkles,
   X,
@@ -36,8 +40,8 @@ import {
 } from "../shared/types";
 import "./styles.css";
 import { FootageAnalyzer } from "./FootageAnalyzer";
+import { MissingSceneAnalysis } from "./MissingSceneAnalysis";
 import { FootagePicker } from "./FootagePicker";
-import { ScenePreview } from "./ScenePreview";
 import { sceneDescription } from "../shared/scene-description";
 declare global {
   interface Window {
@@ -55,23 +59,54 @@ function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(createProject);
   const [tab, setTab] = useState(0);
-  const [view, setView] = useState<"editor" | "projects" | "style">("editor");
+  const [view, setView] = useState<"editor" | "projects" | "style" | "library">("editor");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [capcutPath, setCapcutPath] = useState(() => {
-    try { return localStorage.getItem("hbg-capcut-draft-path") || "C:\\Users\\Admin\\AppData\\Local\\CapCut\\User Data\\Projects\\com.lveditor.draft\\1110"; }
+    try { return localStorage.getItem("hbg-capcut-draft-path") || ""; }
     catch { return ""; }
   });
   useEffect(() => {
     try { localStorage.setItem("hbg-capcut-draft-path", capcutPath); } catch { /* Storage may be unavailable. */ }
   }, [capcutPath]);
+  const [library,setLibrary] = useState(defaultLibrary);
   const [status, setStatus] = useState<SettingsStatus>();
   const [busy, setBusy] = useState(false);
+  const [backendBusy, setBackendBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    const studio = api;
+    if (!studio) return;
+    let mounted = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refreshActivity() {
+      try {
+        const active = await studio!.jobActive();
+        if (mounted) {
+          setBackendBusy(active);
+          if (!active) setStopping(false);
+        }
+      } catch { /* Keep the last known state while IPC reconnects. */ }
+      if (mounted) timer = setTimeout(refreshActivity, 750);
+    }
+    void refreshActivity();
+    return () => { mounted = false; clearTimeout(timer); };
+  }, []);
+  async function stopTask() {
+    if (!api || stopping) return;
+    setStopping(true);
+    try {
+      await api.cancel();
+      setError(current => /tác vụ khác đang chạy/i.test(current) ? "" : current);
+    } catch (e) {
+      setStopping(false);
+      setError((e as Error).message);
+    }
+  }
   const [progress, setProgress] = useState<Progress>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [musicPreview, setMusicPreview] = useState<string>();
   useEffect(() => {
-    if (!api || busy || (!project.title.trim() && !project.assets.length))
+    if (!api || busy || (!project.assets.length && !project.scenePlan?.length && !project.sceneGuide?.trim() && !project.scriptInput?.trim() && !project.title))
       return;
     const timer = setTimeout(() => {
       api
@@ -88,6 +123,7 @@ function App() {
   }, [project, busy]);
   useEffect(() => {
     if (!api) return;
+    api.sceneLibrary().then(setLibrary).catch(e=>setError(e.message));
     api
       .load()
       .then((p) => {
@@ -151,38 +187,42 @@ function App() {
     setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
     setNotice("Đã lưu dự án trên máy.");
   }
-  async function step(action: "analyze" | "script" | "voice" | "render") {
+  async function step(action: "analyze" | "applyPlan" | "voice" | "render") {
     await run(async () => {
       const p = await api![action](project);
       setProject(p);
       setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
-      if (action === "script") setTab(2);
+      if (action === "applyPlan") setTab(2);
       if (action === "render") setTab(3);
       setNotice(p.outputNotice || "Hoàn tất. Dự án đã được lưu.");
     });
   }
-  async function generate() {
+  async function generate(toCapCut = false) {
     await run(async () => {
       let p = project;
       if (!p.assets.some((a) => !a.error))
         throw new Error("Hãy nhập thư mục footage trước.");
-      if (!p.title.trim()) throw new Error("Hãy nhập tiêu đề video.");
-      if (
-        !status?.openaiConfigured ||
-        !status.elevenConfigured ||
-        !status.voiceId
-      ) {
-        setSettingsOpen(true);
-        throw new Error(
-          "Cần cấu hình OpenAI, ElevenLabs và Voice ID trước khi tạo video.",
-        );
+      if (!p.beats.length) {
+        setTab(2);
+        setNotice("Hãy tạo cảnh từ bảng phân đoạn hoặc thêm cảnh thủ công trước khi xuất.");
+        return;
       }
-      p = await api!.analyze(p);
-      setProject(p);
-      p = await api!.script(p);
-      setProject(p);
-      p = await api!.voice(p);
-      setProject(p);
+      if (p.beats.some(b => b.missingFootage) && !p.useFootagePlaceholders) {
+        setTab(2);
+        setNotice(`Còn ${p.beats.filter(b => b.missingFootage).length} cảnh thiếu footage. Hãy chọn footage hoặc bật “Dùng ảnh placeholder cho cảnh thiếu footage” trong bước Kịch bản.`);
+        return;
+      }
+      if (!toCapCut && (!p.voicePath || p.voiceSignature !== voiceSignature(p))) {
+        p = await api!.voice(p);
+        setProject(p);
+      }
+      if (toCapCut) {
+        const folder = await api!.exportCapCut(p);
+        setCapcutPath(folder);
+        setNotice(`Đã xuất draft CapCut vào ${folder}.`);
+        setTab(3);
+        return;
+      }
       p = await api!.render(p);
       setProject(p);
       await save(p);
@@ -190,16 +230,24 @@ function App() {
     });
   }
   const validAssets = project.assets.filter((a) => !a.error && !a.placeholder);
+  const availableIds = new Set(validAssets.map(a => a.id));
+  const [extraFile, setExtraFile] = useState("");
+  async function fillFromCache(analyzeSelected = false) {
+    await run(async () => {
+      if (!api) return;
+      if (analyzeSelected) {
+        if (!validAssets.some(a => a.id === extraFile)) throw new Error("Hãy chọn một file để phân tích thêm.");
+        await api.analyzeSceneFile(project, extraFile);
+      }
+      const result = await api.fillMissingScenes(project);
+      setProject(result.project);
+      setProjects(prev => [result.project,...prev.filter(p => p.id !== result.project.id)]);
+      setNotice(`Đã điền ${result.filled} cảnh từ dữ liệu đã lưu. ${result.missing.length ? "Còn thiếu cảnh " + result.missing.join(", ") + "." : "Đã đủ footage."}`);
+    });
+  }
+  const missingCount = project.beats.filter(b => b.missingFootage || b.placeholderFor || !availableIds.has(b.assetId)).length;
   const hasVoice =
     project.voicePath && project.voiceSignature === voiceSignature(project);
-  const readiness = [
-    !!project.title.trim(),
-    !!validAssets.length,
-    validAssets.some((a) => a.description),
-    !!project.beats.length,
-    !!hasVoice,
-    !!project.output,
-  ];
   return (
     <div className="app">
       <aside className="sidebar">
@@ -229,6 +277,7 @@ function App() {
             <Clapperboard size={19} />
             Không gian dựng
           </button>
+          <button disabled={busy} className={view==="library"?"active":""} onClick={()=>setView("library")}><Film size={18}/>Thư viện mã cảnh</button>
           <button
             className={view === "style" ? "active" : ""}
             onClick={() => setView("style")}
@@ -263,7 +312,7 @@ function App() {
               }}
             >
               <span className="project-dot" />
-              {p.title || "Dự án chưa đặt tên"}
+              {p.title || p.assets[0]?.name || "Dự án mới"}
             </button>
           ))}
           {!projects.length && <p>Dự án đã lưu sẽ xuất hiện ở đây.</p>}
@@ -296,7 +345,7 @@ function App() {
             <span>
               {view === "projects"
                 ? "Dự án của tôi"
-                : view === "style"
+                : view === "library" ? "Thư viện mã cảnh" : view === "style"
                   ? "Phong cách thương hiệu"
                   : "Video mới"}
             </span>
@@ -315,7 +364,7 @@ function App() {
           </div>
         </header>
         <main>
-          {view === "projects" ? (
+          {view === "library" ? <SceneLibrary key={JSON.stringify(library)} library={library} save={async rows=>{if (!api) throw new Error("Cần mở ứng dụng desktop."); setLibrary(await api.saveSceneLibrary(rows));}}/> : view === "projects" ? (
             <>
               <div className="page-heading">
                 <div className="eyebrow">YOUR CREATIVE LIBRARY</div>
@@ -336,11 +385,12 @@ function App() {
                   Dự án mới
                 </button>
               </div>
+              {error && <p className="alert error" role="alert">{error}</p>}
               <div className="project-grid">
                 {projects.map((p) => (
+                  <article className="project-card" key={p.id}>
                   <button
-                    className="project-card"
-                    key={p.id}
+                    className="project-open"
                     disabled={busy}
                     onClick={() => {
                       setProject(p);
@@ -358,14 +408,23 @@ function App() {
                         {p.ratio} · {p.duration}s
                       </span>
                     </div>
-                    <h3>{p.title || "Chưa đặt tên"}</h3>
+                    <h3>{p.title || p.assets[0]?.name || "Dự án mới"}</h3>
                     <p>
-                      {p.category === "event"
-                        ? "Thương hiệu & Sự kiện"
-                        : "Tour & Điểm đến"}{" "}
-                      · {p.assets.length} tài nguyên
+                      {p.assets.length} tài nguyên
                     </p>
                   </button>
+                  <button className="project-delete" disabled={busy}
+                    aria-label={`Xóa dự án ${p.title || p.assets[0]?.name || "Dự án mới"}`}
+                    onClick={() => {
+                      const name = p.title || p.assets[0]?.name || "Dự án mới";
+                      if (!window.confirm(`Xóa dự án “${name}” khỏi thư viện? Footage gốc và các bản đã xuất vẫn được giữ trên máy.`)) return;
+                      void run(async () => {
+                        await api!.deleteProject(p.id);
+                        setProjects(prev => prev.filter(item => item.id !== p.id));
+                        if (project.id === p.id) { setProject(createProject()); setTab(0); }
+                      });
+                    }}><Trash2 size={15} /> Xóa</button>
+                  </article>
                 ))}
                 {!projects.length && (
                   <div className="empty-state">
@@ -405,18 +464,13 @@ function App() {
                   ],
                   [
                     "04",
-                    "Hai hướng nội dung",
-                    "Sự kiện: voice Việt, phụ đề Anh. Tour: voice và phụ đề Việt, hotline đã duyệt.",
+                    "Lời đọc và phụ đề",
+                    "Voice tiếng Việt, phụ đề dịch tiếng Anh bám sát lời đọc.",
                   ],
                   [
                     "05",
                     "Nhận diện nhất quán",
-                    "Xanh đậm, vàng, thẻ từ khóa Việt và phụ đề trắng. Logo dùng từ asset thương hiệu thật.",
-                  ],
-                  [
-                    "06",
-                    "Một lời kêu gọi",
-                    "Kết bằng một hành động duy nhất. Mặc định theo dõi The HBG Official cho video sự kiện.",
+                    "Phụ đề trắng. Logo dùng từ asset thương hiệu thật.",
                   ],
                 ].map(([n, title, body]) => (
                   <section className="card style-card" key={n}>
@@ -493,17 +547,17 @@ function App() {
                   </button>
                 </div>
               )}
-              {busy && (
+              {(busy || backendBusy || /tác vụ khác đang chạy/i.test(error)) && (
                 <div className="progress-card">
                   <LoaderCircle size={18} className="spin" />
                   <div>
-                    <b>{progress?.message || "Đang chuẩn bị…"}</b>
+                    <b>{stopping ? "Đang dừng tác vụ…" : progress?.message || "Đang kiểm tra tác vụ…"}</b>
                     <div className="progress-track">
                       <span style={{ width: `${progress?.percent || 2}%` }} />
                     </div>
                   </div>
-                  <button className="text-button" onClick={() => api?.cancel()}>
-                    Hủy tác vụ
+                  <button className="text-button" disabled={stopping} onClick={stopTask}>
+                    Dừng tác vụ
                   </button>
                 </div>
               )}
@@ -513,98 +567,11 @@ function App() {
                     {tab === 0 && (
                       <>
                         <section className="card">
-                          <div className="section-heading">
-                            <div className="section-icon">
-                              <Clapperboard size={20} />
-                            </div>
-                            <div>
-                              <h2>Bắt đầu với ý tưởng</h2>
-                              <p>Bạn muốn kể câu chuyện gì hôm nay?</p>
-                            </div>
-                            <span className="required-note">* Bắt buộc</span>
-                          </div>
-                          <label>
-                            Tiêu đề video <em>*</em>
-                            <input
-                              value={project.title}
-                              maxLength={200}
-                              onChange={(e) =>
-                                update({ title: e.target.value })
-                              }
-                              placeholder="VD: Phía sau một sự kiện thành công của The HBG"
-                            />
-                          </label>
-                          <label>Loại nội dung</label>
-                          <div className="category-options">
-                            <button
-                              className={
-                                project.category === "event"
-                                  ? "choice selected"
-                                  : "choice"
-                              }
-                              onClick={() =>
-                                update({
-                                  category: "event",
-                                  cta: "Theo dõi The HBG Official",
-                                })
-                              }
-                            >
-                              <span className="radio" />
-                              <div>
-                                <strong>Thương hiệu & Sự kiện</strong>
-                                <small>
-                                  Hội nghị, hậu trường, câu chuyện thương hiệu
-                                </small>
-                              </div>
-                              <Clapperboard size={23} />
-                            </button>
-                            <button
-                              className={
-                                project.category === "tour"
-                                  ? "choice selected"
-                                  : "choice"
-                              }
-                              onClick={() =>
-                                update({
-                                  category: "tour",
-                                  cta: "Liên hệ để được tư vấn",
-                                })
-                              }
-                            >
-                              <span className="radio" />
-                              <div>
-                                <strong>Tour & Điểm đến</strong>
-                                <small>
-                                  Trải nghiệm, hành trình, nội dung theo mùa
-                                </small>
-                              </div>
-                              <MonitorPlay size={23} />
-                            </button>
-                          </div>
-                          <div className="two-cols">
-                            <label>
-                              Mục tiêu video
-                              <textarea
-                                rows={2}
-                                value={project.objective}
-                                onChange={(e) =>
-                                  update({ objective: e.target.value })
-                                }
-                                placeholder="Điều bạn muốn người xem ghi nhớ…"
-                              />
-                            </label>
-                            <label>
-                              Đối tượng người xem
-                              <textarea
-                                rows={2}
-                                value={project.audience}
-                                onChange={(e) =>
-                                  update({ audience: e.target.value })
-                                }
-                                placeholder="Khách hàng doanh nghiệp, người yêu du lịch…"
-                              />
-                            </label>
-                          </div>
+                          <ScenePlan rows={project.scenePlan || []} library={library} change={scenePlan=>update({scenePlan})}/>
+                          {project.sceneGuide && !project.scenePlan?.length && <>                          <label>Phân cảnh cần tìm (mỗi dòng một loại)
+                            <textarea rows={4} maxLength={4000} disabled={busy} value={project.sceneGuide || ""} onChange={e => update({sceneGuide: e.target.value})} placeholder={"Setup sân khấu: kỹ thuật viên lắp đèn, kéo dây hoặc thử mic trước giờ diễn\nDiễn giả trình bày\nVận hành thiết bị: thao tác trên bàn điều khiển"} />
+                            <small>Có thể để trống để AI tự phân loại. Sau khi đổi mô tả, chạy Phân tích footage để đối chiếu lại.</small>
+                          </label></>}
                         </section>
                         <section className="card">
                           <div className="section-heading">
@@ -668,7 +635,7 @@ function App() {
                                 <b>
                                   {basename(project.logo) || "Logo thương hiệu"}
                                 </b>
-                                <small>PNG trong suốt · Tùy chọn</small>
+                                <small>PNG trong suốt · Hiện xuyên suốt video</small>
                               </div>
                               <Plus size={17} />
                             </button>
@@ -774,157 +741,12 @@ function App() {
                             </div>
                           </div>
                           <div className="info-note">Text CapCut: lề trái/phải 110 px, vùng X = 110–970 px (rộng 860 px) trên khung 1080 px. Các tỉ lệ khác dùng lề tương ứng.</div>
-                          <div className="two-cols">
-                            <label>
-                              Lời kêu gọi hành động
-                              <input
-                                value={project.cta}
-                                onChange={(e) =>
-                                  update({ cta: e.target.value })
-                                }
-                              />
-                            </label>
-                            <label>
-                              Hotline đã duyệt
-                              <input
-                                value={project.hotline}
-                                onChange={(e) =>
-                                  update({ hotline: e.target.value })
-                                }
-                                placeholder="Tùy chọn · Không tự suy đoán"
-                              />
-                            </label>
-                          </div>
                         </section>
                       </>
                     )}
-                    {tab === 0 && (
-                      <section className="card">
-                        <div className="section-heading">
-                          <div className="section-icon">
-                            <AudioLines size={20} />
-                          </div>
-                          <div>
-                            <h2>Nhạc nền & giọng đọc</h2>
-                            <p>
-                              Voice tự cân theo thời lượng nội dung; nhạc outro
-                              phát riêng.
-                            </p>
-                          </div>
-                        </div>
-                        <label
-                          style={{
-                            display: "flex",
-                            gap: 10,
-                            alignItems: "center",
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            style={{ width: "auto", margin: 0 }}
-                            checked={project.musicEnabled !== false}
-                            onChange={(e) =>
-                              update({ musicEnabled: e.target.checked })
-                            }
-                          />
-                          Bật nhạc nền cho phần nội dung
-                        </label>
-                        {project.musicEnabled !== false && (
-                          <>
-                            <div className="export-spec">
-                              <AudioLines size={25} />
-                              <div>
-                                <h3>
-                                  {basename(project.musicPath) ||
-                                    "HBG Instrumental · Nhạc có sẵn"}
-                                </h3>
-                                <p>
-                                  Nhạc không lời · tự lặp · hạ dưới voice · dừng
-                                  trước outro
-                                </p>
-                              </div>
-                            </div>
-                            <div className="export-actions">
-                              <button
-                                className="secondary"
-                                onClick={() =>
-                                  run(async () => {
-                                    const musicPath =
-                                      await api!.selectFile("music");
-                                    if (musicPath) {
-                                      update({ musicPath });
-                                      setMusicPreview(musicPath);
-                                    }
-                                  })
-                                }
-                              >
-                                <FolderOpen size={16} />
-                                Chọn nhạc riêng
-                              </button>
-                              <button
-                                className="secondary"
-                                onClick={() =>
-                                  run(async () => {
-                                    update({ musicPath: undefined });
-                                    setMusicPreview(await api!.defaultMusic());
-                                  })
-                                }
-                              >
-                                Dùng nhạc có sẵn
-                              </button>
-                              <button
-                                className="text-button"
-                                onClick={() =>
-                                  run(async () => {
-                                    setMusicPreview(
-                                      project.musicPath ||
-                                        (await api!.defaultMusic()),
-                                    );
-                                  })
-                                }
-                              >
-                                Nghe thử
-                              </button>
-                            </div>
-                            <label>
-                              Âm lượng nhạc nền:{" "}
-                              {Math.round((project.musicVolume ?? 0.18) * 100)}%
-                              <input
-                                type="range"
-                                min={0}
-                                max={50}
-                                step={1}
-                                value={Math.round(
-                                  (project.musicVolume ?? 0.18) * 100,
-                                )}
-                                onChange={(e) =>
-                                  update({
-                                    musicVolume: Number(e.target.value) / 100,
-                                  })
-                                }
-                              />
-                            </label>
-                            {musicPreview && (
-                              <audio
-                                key={musicPreview}
-                                controls
-                                src={media(musicPreview)}
-                                style={{ width: "100%" }}
-                              />
-                            )}
-                          </>
-                        )}
-                        <div className="info-note">
-                          Ứng dụng dành thời gian cho outro trước khi viết lời.
-                          Nếu lời lệch nhiều, AI tự biên tập lại tối đa 2 lần;
-                          nếu lệch ít, chỉnh nhẹ nhịp đọc và căn lại phụ đề.
-                          Nhạc outro giữ nguyên âm lượng gốc.
-                        </div>
-                      </section>
-                    )}
                     {tab === 1 && (
                       <section className="card">
-                        <FootageAnalyzer api={api} project={project} busy={busy} />
+                        <FootageAnalyzer library={library} api={api} project={project} busy={busy} />
                         {!project.assets.length && <div className="empty-state">
                           <FolderOpen size={38} />
                           <h3>Chưa có footage</h3>
@@ -944,9 +766,7 @@ function App() {
                           <div>
                             <h2>Kịch bản & lời đọc</h2>
                             <p>
-                              Voice Việt · Phụ đề{" "}
-                              {project.category === "event" ? "Anh" : "Việt"} ·
-                              Thẻ từ khóa Việt
+                              Voice Việt · Phụ đề Anh
                             </p>
                           </div>
                           <button
@@ -981,14 +801,25 @@ function App() {
                             <Plus size={16} />
                             Thêm cảnh
                           </button>
-                          <button
-                            className="secondary"
-                            onClick={() => step("script")}
-                          >
-                            <WandSparkles size={16} />
-                            {project.scriptInput?.trim() ? "Chia cảnh từ kịch bản đã nhập" : "Viết kịch bản"}
-                          </button>
+                          {!project.beats.length && <button className="secondary" disabled={busy} onClick={() => step("applyPlan")}>
+                            {project.scenePlan?.length ? "Tạo cảnh từ bảng phân đoạn" : "Tạo cảnh từ lời đã nhập"}
+                          </button>}
                         </div>
+                        {project.beats.length > 0 && <div className="export-actions">
+                          <button type="button" className="secondary" disabled={busy || !missingCount || !validAssets.length}
+                            onClick={() => fillFromCache()}>Tìm và điền footage đã phân tích ({missingCount})</button>
+                          {!!missingCount && <details>
+                            <summary>Phân tích thêm footage</summary>
+                            <label>Chọn một file để phân tích bằng OpenAI
+                              <select value={extraFile} onChange={e => setExtraFile(e.target.value)}>
+                                <option value="">Chọn file…</option>
+                                {validAssets.map(a => <option key={a.id} value={a.id} title={a.path}>{a.name}</option>)}
+                              </select>
+                            </label>
+                            <button type="button" className="secondary" disabled={busy || !validAssets.some(a => a.id === extraFile)}
+                              onClick={() => fillFromCache(true)}>Phân tích thêm file đã chọn (dùng API)</button>
+                          </details>}
+                        </div>}
                         <label className="script-switch-row">
                           <span>Không lặp cảnh (thiếu cảnh sẽ yêu cầu bổ sung footage)</span>
                           <span className="script-switch"><input type="checkbox" role="switch" checked={project.avoidRepeatedShots !== false} disabled={busy} onChange={e => update({ avoidRepeatedShots: e.target.checked })} /><span className="script-switch-track" aria-hidden="true" /></span>
@@ -1016,24 +847,27 @@ function App() {
                           <span className="script-switch"><input type="checkbox" role="switch" checked={project.backgroundFill === "blur"} disabled={busy} onChange={e => update({ backgroundFill: e.target.checked ? "blur" : "crop" })} /><span className="script-switch-track" aria-hidden="true" /></span>
                         </label>
                         <p className="muted">Bật: giữ trọn hình ở giữa, dùng video nhân bản làm mờ phía sau. Tắt: crop đầy khung hình. Áp dụng khi xuất MP4 và CapCut.</p>
+                        <button className="secondary" disabled={busy || !project.beats.length} onClick={() => run(async () => {
+                          if (!api?.translateCaptions) throw new Error("Hãy mở lại ứng dụng để nạp chức năng dịch phụ đề.");
+                          const next = await api.translateCaptions(project); setProject(next); setNotice("Đã dịch phụ đề tiếng Anh từ lời voice, giữ nguyên audio và mốc thời gian.");
+                        })}>Dịch phụ đề tiếng Anh từ voice</button>
                         {error.includes("NEEDS_INPUT") && <div className="export-actions">
                           <button className="secondary" onClick={() => setTab(0)}>Bổ sung footage</button>
                           <button className="secondary" onClick={() => setTab(1)}>Xem / phân tích lại footage</button>
                           <button className="secondary" disabled={busy} onClick={() => update({ requireMatchingFootage: false, allowIllustrativeFootage: true })}>Dùng footage hiện có (rồi bấm chia cảnh)</button>
                         </div>}
-                        <label>Kịch bản có sẵn (tùy chọn)
+                        {!project.beats.length && !project.scenePlan?.length && <label>Lời đọc có sẵn
                           <textarea rows={8} maxLength={20000} disabled={busy} value={project.scriptInput || ""}
                             placeholder="Dán lời đọc hoặc kịch bản của bạn vào đây. Ví dụ: Nếu là khách hàng, bạn sẽ chấm chất lượng ở hình ảnh hay ở cách xử lý tình huống?"
                             onChange={e => update({ scriptInput: e.target.value })} />
-                          <small>Giữ nguyên lời nhập, tự chia cảnh và chọn footage. Để trống để AI viết từ tiêu đề và brief. Bấm nút chia cảnh để áp dụng; chỉnh ô này chưa thay đổi các cảnh hiện có.</small>
-                        </label>
+                          <small>Mỗi dòng tạo một cảnh. Bạn có thể chọn footage sau.</small>
+                        </label>}
                         {!project.beats.length ? (
                           <div className="empty-state">
                             <Subtitles size={38} />
-                            <h3>Câu chuyện đang chờ được viết</h3>
+                            <h3>Chưa có cảnh</h3>
                             <p>
-                              Phân tích footage rồi dùng AI viết kịch bản có
-                              hình chứng minh.
+                              Tạo cảnh từ nội dung đã nhập hoặc chọn Thêm cảnh.
                             </p>
                           </div>
                         ) : (
@@ -1041,7 +875,7 @@ function App() {
                             <div className={`beat-editor scene-card ${b.missingFootage || !b.assetId ? "scene-card-pending" : ""}`} key={b.id} role="group" aria-label={`Phân cảnh ${i+1}`}>
                               <div className="beat-title">
                                 <span>
-                                  Phân cảnh {String(i + 1).padStart(2, "0")}
+                                  Phân cảnh {String(i + 1).padStart(2, "0")}{b.sceneCodes?.length ? " · " + b.planSegment + " · " + b.sceneCodes.join(" / ") : ""}
                                 </span>
                                 <button
                                   aria-label={`Xóa phân cảnh ${i+1}`} title="Xóa phân cảnh"
@@ -1062,10 +896,9 @@ function App() {
                                 </small>
                               </div>
                               <div className="scene-body">
-                                <div className="scene-media">
-                                  <ScenePreview api={api} key={`${b.assetId}:${b.sourceInMs}:${b.durationMs}`} asset={project.assets.find(a => a.id === b.assetId)} beat={b} />
-                                </div>
                                 <div className="scene-fields">
+                                  {!b.missingFootage && <ScenePreview asset={project.assets.find(a => a.id === b.assetId)} start={b.sourceInMs} duration={b.durationMs} ratio={project.ratio} fill={project.backgroundFill} />}
+                                  {b.assetId && <p>Footage · {project.assets.find(a => a.id === b.assetId)?.name}</p>}
                                   <label>
                                     Mô tả cảnh / Footage cần chọn
                                     <textarea rows={3} maxLength={20000}
@@ -1074,6 +907,13 @@ function App() {
                                       placeholder="Ví dụ: Cận cảnh kỹ thuật viên kiểm tra thiết bị, sau đó trung cảnh cả đội phối hợp tại sân khấu." />
                                     <small className="field-hint">Ghi chú chọn hình; không đưa vào voice hoặc phụ đề. Có thể chỉnh theo footage bạn muốn tìm.</small>
                                   </label>
+                                <MissingSceneAnalysis api={api} project={project} beat={b} run={run} onAssign={(asset, startMs) => {
+                                  update({beats:project.beats.map(x => x.id === b.id ? {
+                                    ...x, assetId:asset.id, sourceInMs:startMs, missingFootage:undefined,
+                                    placeholderFor:undefined, placeholderSource:undefined, usePlaceholder:false,
+                                  } : x)});
+                                  setNotice(`Đã gán ${asset.name} cho cảnh ${i + 1}.`);
+                                }} />
                                     <div className="timing-fields">
                                       <label>
                                         Điểm bắt đầu nguồn (s)
@@ -1130,7 +970,7 @@ function App() {
                                         />
                                       </label>
                                     </div>
-                              <FootagePicker api={api} assets={project.assets} beat={b} disabled={busy} onAssign={(asset,startMs)=>{
+                              <FootagePicker assets={project.assets} beat={b} disabled={busy} onAssign={(asset,startMs)=>{
                                 if(project.avoidRepeatedShots !== false) {
                                   const duplicate=project.beats.find(x=>x.id!==b.id && project.assets.find(a=>a.id===x.assetId)?.path===asset.path && (asset.kind==="image" || (startMs<x.sourceInMs+x.durationMs && startMs+b.durationMs>x.sourceInMs)));
                                   if(duplicate) throw new Error("Đoạn này trùng footage của cảnh khác. Chọn đoạn khác hoặc tắt Không lặp cảnh.");
@@ -1157,8 +997,8 @@ function App() {
                                   await save(next);
                                   setNotice(`Đã gán ${a.name} cho cảnh ${i+1}. Các cảnh khác được giữ nguyên.`);
                                 })}>Chọn file bổ sung cho cảnh này</button>
-                                <button className="secondary" onClick={()=>setTab(1)}>Xem / phân tích lại footage</button>
                                 </div>
+
                               </div>}
 
                               <label>
@@ -1179,7 +1019,7 @@ function App() {
                               </label>
                               <div className="two-cols">
                                 <label>
-                                  Phụ đề
+                                  Phụ đề tiếng Anh (dịch lời voice)
                                   <textarea
                                     rows={2}
                                     value={b.caption}
@@ -1195,22 +1035,7 @@ function App() {
                                     }
                                   />
                                 </label>
-                                <label>
-                                  Thẻ từ khóa
-                                  <textarea
-                                    rows={2}
-                                    value={b.overlay}
-                                    onChange={(e) =>
-                                      update({
-                                        beats: project.beats.map((x) =>
-                                          x.id === b.id
-                                            ? { ...x, overlay: e.target.value }
-                                            : x,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                </label>
+
                               </div>
                               <label className="script-switch-row">
                                 <span>Dùng placeholder cho phân cảnh này</span>
@@ -1297,8 +1122,8 @@ function App() {
                         </div>
                         <div className="info-note">
                           Bản đầu hỗ trợ cắt thẳng, crop giữa khung, voice,
-                          logo, thẻ chữ, phụ đề và nhạc nền tự hạ dưới voice.
-                          Chưa có collage, nền mờ, chỉnh crop hoặc ghép intro tự
+                          logo và phụ đề.
+                          Chưa có collage, chỉnh crop hoặc ghép intro tự
                           động. Outro được ghép cuối, giữ âm thanh gốc và tính
                           trong tổng thời lượng.
                         </div>
@@ -1328,6 +1153,10 @@ function App() {
                             <input value={capcutPath} onChange={e => setCapcutPath(e.target.value)} placeholder="C:\Users\Admin\AppData\Local\CapCut\User Data\Projects\com.lveditor.draft\Tên dự án" />
                             <small>Thư mục dự án đã tạo trong CapCut, chứa draft_content.json và draft_meta_info.json.</small>
                           </label>
+                          <button className="secondary" disabled={busy} onClick={() => run(async () => {
+                            const folder = await api!.chooseCapCutDraft();
+                            if (folder) setCapcutPath(folder);
+                          })}>Chọn thư mục draft…</button>
                           <button className="secondary" disabled={!project.beats.length || !capcutPath.trim()} onClick={() => run(async () => {
                             if (!window.confirm(`Đóng draft trong CapCut trước khi tiếp tục. Xuất vào: ${capcutPath.trim()}\nDraft hiện tại sẽ được sao lưu và thay bằng timeline chỉnh sửa. Tiếp tục?`)) return;
                             const folder = await api!.exportCapCut(project, capcutPath.trim());
@@ -1400,11 +1229,12 @@ function App() {
                     </div>
                   </div>
                 </div>
-                <div className="editor-bottom-actions">
+                {tab === tabs.length - 1 && <div className="editor-bottom-actions">
+                  <button className="secondary" disabled={busy} onClick={() => generate(true)}>{project.beats.length ? "Xuất draft CapCut mới" : "Tạo draft CapCut từ footage"}</button>
                   <button
                     className="generate-button"
                     disabled={busy}
-                    onClick={generate}
+                    onClick={() => generate(false)}
                   >
                     {busy ? (
                       <LoaderCircle size={19} className="spin" />
@@ -1414,7 +1244,7 @@ function App() {
                     Tạo video
                     <ArrowRight size={18} />
                   </button>
-                </div>
+                </div>}
               </div>
             </>
           )}
@@ -1462,6 +1292,23 @@ function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [configNotice, setConfigNotice] = useState("");
   const [includeKeys, setIncludeKeys] = useState(false);
+  const [storedKey, setStoredKey] = useState("");
+  const [keyEdited, setKeyEdited] = useState(false);
+  const [storedElevenKey, setStoredElevenKey] = useState("");
+  const [elevenKeyEdited, setElevenKeyEdited] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    if (!api) return;
+    Promise.all([api.savedOpenAIKey(), api.savedElevenLabsKey()]).then(([openai, eleven]) => {
+      if (mounted) {
+        setStoredKey(openai);
+        setStoredElevenKey(eleven);
+      }
+    }).catch(() => {
+      if (mounted) setError("Không đọc được khóa API đã lưu.");
+    });
+    return () => { mounted = false; };
+  }, []);
   async function transferConfig(action: "export" | "import") {
     setSaving(true); setError(""); setConfigNotice("");
     try {
@@ -1473,6 +1320,11 @@ function SettingsModal({
         const next = await api.importSettings();
         if (next) {
           saved(next);
+          const [openai, eleven] = await Promise.all([api.savedOpenAIKey(), api.savedElevenLabsKey()]);
+          setStoredKey(openai);
+          setStoredElevenKey(eleven);
+          setElevenKeyEdited(false);
+          setKeyEdited(false);
           setForm({ geminiKey: "", openaiKey: "", elevenKey: "", geminiModel: next.geminiModel, model: next.model, voiceId: next.voiceId, voiceModel: next.voiceModel });
           setConfigNotice("Đã nhập và lưu cấu hình. Các API keys không có trong file được giữ nguyên.");
         }
@@ -1503,7 +1355,7 @@ function SettingsModal({
           </button>
         </div>
         <p className="muted">
-          Khóa API chỉ được sử dụng ở tiến trình main của Electron.
+          Các ô OpenAI và ElevenLabs hiển thị khóa đang lưu trên máy này.
         </p>
         <form
           onSubmit={async (e) => {
@@ -1541,12 +1393,14 @@ function SettingsModal({
                 {status?.openaiConfigured ? "Đã cấu hình" : "Chưa cấu hình"}
               </span>
               <input
-                type="password"
+                type="text"
                 autoComplete="off"
-                value={form.openaiKey}
-                onChange={(e) =>
-                  setForm({ ...form, openaiKey: e.target.value })
-                }
+                spellCheck={false}
+                value={keyEdited ? form.openaiKey : storedKey}
+                onChange={(e) => {
+                  setKeyEdited(true);
+                  setForm({ ...form, openaiKey: e.target.value });
+                }}
                 placeholder="Để trống để giữ khóa hiện tại"
               />
             </label>
@@ -1564,12 +1418,14 @@ function SettingsModal({
                 {status?.elevenConfigured ? "Đã cấu hình" : "Chưa cấu hình"}
               </span>
               <input
-                type="password"
+                type="text"
                 autoComplete="off"
-                value={form.elevenKey}
-                onChange={(e) =>
-                  setForm({ ...form, elevenKey: e.target.value })
-                }
+                spellCheck={false}
+                value={elevenKeyEdited ? form.elevenKey : storedElevenKey}
+                onChange={(e) => {
+                  setElevenKeyEdited(true);
+                  setForm({ ...form, elevenKey: e.target.value });
+                }}
                 placeholder="Để trống để giữ khóa hiện tại"
               />
             </label>

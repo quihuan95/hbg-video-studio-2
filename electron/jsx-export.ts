@@ -26,10 +26,9 @@ function text(value,start,end,y,size) {
  style.fontSize=size; style.fillColor=[1,1,1]; style.applyStroke=true;style.strokeColor=[0,0,0];style.strokeWidth=2;style.justification=ParagraphJustification.CENTER_JUSTIFY;prop.setValue(style);
  layer.property("Position").setValue([p.width/2,y]);layer.inPoint=start;layer.outPoint=end;
 }
-for(var i=0;i<p.timeline.length;i++) {var b=p.timeline[i],a=null;for(var j=0;j<p.assets.length;j++)if(p.assets[j].id===b.assetId)a=p.assets[j];if(!a)throw new Error("Missing asset");add(a.path,b.timelineInMs/1000,b.durationMs/1000,b.sourceInMs/1000,false,false);text(b.overlay,b.timelineInMs/1000,b.timelineOutMs/1000,p.height*.35,48);}
+for(var i=0;i<p.timeline.length;i++) {var b=p.timeline[i],a=null;for(var j=0;j<p.assets.length;j++)if(p.assets[j].id===b.assetId)a=p.assets[j];if(!a)throw new Error("Missing asset");add(a.path,b.timelineInMs/1000,b.durationMs/1000,b.sourceInMs/1000,false,false);}
 var body=p.timeline.length?p.timeline[p.timeline.length-1].timelineOutMs/1000:0;
 add(p.voicePath,0,Math.min(body,p.voiceDurationMs/1000),0,true,true);
-if(p.musicEnabled!==false && p.musicPath){var musicItem=media(p.musicPath);for(var t=0;t<body;t+=musicItem.duration){var m=comp.layers.add(musicItem);m.startTime=t;m.inPoint=t;m.outPoint=Math.min(body,t+musicItem.duration);m.property("ADBE Audio Group").property("ADBE Audio Levels").setValue([-24,-24]);}}
 for(var k=0;k<(p.captionCues||[]).length;k++){var c=p.captionCues[k];text(c.text,c.startMs/1000,c.endMs/1000,p.height*.78,40);}
 text(p.hotline,0,body,p.height*.70,38);
 if(p.logo){var logo=add(p.logo,0,body,0,true,false);var scale=p.width*.30/logo.source.width*100;logo.property("Scale").setValue([scale,scale]);logo.property("Position").setValue([p.width*.20,p.height*.12]);}

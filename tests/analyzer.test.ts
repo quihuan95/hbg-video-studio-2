@@ -27,3 +27,12 @@ test("ranking requires verified context and sufficient source duration", () => {
 test("JSX export rejects timelines without aligned voice", () => {
   assert.throws(() => createJsx(createProject()));
 });
+
+import { defaultLibrary, planSlots, librarySchema } from "../shared/scene-library";
+test("scene plan preserves order, alternatives and repeated codes across rows", () => {
+  const row = {name:"",voice:"",seconds:0,visuals:"",codes:"sc05 → SC04 -> SC08 hoặc SC07"};
+  assert.deepEqual(planSlots([row,{...row,codes:"SC05 / SC09"}],defaultLibrary),[
+    {row:0,codes:["SC05"]},{row:0,codes:["SC04"]},{row:0,codes:["SC08","SC07"]},{row:1,codes:["SC05","SC09"]}]);
+  assert.throws(()=>planSlots([{...row,codes:"SC99"}],defaultLibrary), /SC99/);
+  assert.throws(()=>librarySchema.parse([defaultLibrary[0],defaultLibrary[0]]));
+});
