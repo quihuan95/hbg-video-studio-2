@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { writeSounds } from "./soundtrack";
 import { capcutTimeline } from "./capcut-timeline";
 import { validateTimeline } from "../shared/video";
 import type { Project } from "../shared/types";
@@ -23,8 +24,8 @@ export async function exportCapCut(p: Project, destination: string): Promise<str
   await fs.mkdir(backup, { recursive: true });
   await fs.writeFile(path.join(backup, "draft_content.json"), original);
   await fs.writeFile(path.join(backup, "draft_meta_info.json"), originalMeta);
-  const paths = await copyMedia(p, target);
-  draft=capcutTimeline(draft,p,paths);
+  const {paths,sounds} = await copyMedia(p, target);
+  draft=capcutTimeline(draft,p,paths,sounds);
   const timelinePath=path.join(target,"Timelines",draft.id,"draft_content.json");
   const relative=path.relative(target,timelinePath);
   if(relative.startsWith("..") || path.isAbsolute(relative))throw new Error("Draft ID không hợp lệ.");
@@ -55,12 +56,14 @@ async function copyMedia(p: Project, target: string) {
     const dest=path.join(mediaDir, randomUUID()+path.extname(source));
     await fs.copyFile(source,dest); paths.set(source,dest);
   }
-  return paths;
+  const sounds=await writeSounds(p,path.join(mediaDir,randomUUID()),false);
+  for(const clip of sounds)paths.set(clip.file,clip.file);
+  return {paths,sounds};
 }
 
 export async function createCapCut(p: Project, root: string): Promise<string> {
   validateTimeline(p, !!p.voicePath);
-  await fs.mkdir(root, {recursive: true});
+  await fs.access(root);
   const id = randomUUID().toUpperCase();
   const title = p.title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").slice(0, 72).trim() || "Video";
   const name = `HBG - ${title} - ${id.slice(0, 8)}`;
@@ -74,8 +77,8 @@ export async function createCapCut(p: Project, root: string): Promise<string> {
   await fs.mkdir(target);
   try {
     await fs.mkdir(timelineDir, {recursive: true});
-    const paths = await copyMedia(p, target);
-    const draft = capcutTimeline({id, name, version: 360000, new_version: "193.0.0", platform: {os: "windows", app_id: 359289}}, p, paths);
+    const {paths,sounds} = await copyMedia(p, target);
+    const draft = capcutTimeline({id, name, version: 360000, new_version: "193.0.0", platform: {os: "windows", app_id: 359289}}, p, paths,sounds);
     const meta = {draft_id: id, draft_name: name, draft_root_path: portable(root), draft_fold_path: portable(target),
       draft_cover: "", draft_materials: [], draft_materials_copied_info: [], tm_duration: draft.duration,
       tm_draft_create: timestamp, tm_draft_modified: timestamp};

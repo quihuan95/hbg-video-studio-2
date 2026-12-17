@@ -14,7 +14,7 @@ const configSchema = z.object({
 
 export function mergeSettings(current: Settings, next: Settings): Settings {
   const openaiKey = next.openaiKey.trim().replace(/^Bearer\s+/i, "").trim() || current.openaiKey;
-  return { ...next, geminiKey: next.geminiKey || current.geminiKey,
+  return { ...current, ...next, geminiKey: next.geminiKey || current.geminiKey,
     openaiKey, elevenKey: next.elevenKey || current.elevenKey };
 }
 

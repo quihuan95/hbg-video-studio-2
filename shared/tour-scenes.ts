@@ -1,0 +1,23 @@
+// The HBG Tourist V1.0 · SCENE RULE A5:D24 · gid 939550960
+export const tourScenes = [
+  ["TR01","Điểm đến – toàn cảnh","Toàn cảnh thành phố, núi, biển, đường phố; góc rộng xác lập địa danh; cảnh từ trên cao.","Sai quốc gia/vùng/địa danh; cảnh chung không đủ căn cứ nếu yêu cầu địa danh cụ thể."],
+  ["TR02","Mùa vụ – thiên nhiên","Hoa, lá đỏ, tuyết, ruộng lúa, thời tiết, cảnh quan theo mùa; dấu hiệu mùa nhìn thấy được.","Sai tháng khách đi, sai vùng/cao độ; cảnh chỉnh màu tạo mùa giả; không cam kết hiện tượng tự nhiên."],
+  ["TR03","Di sản – kiến trúc – văn hóa","Di tích, kiến trúc, bảo tàng, lễ hội, nghi thức, nghề truyền thống; chi tiết nhận diện.","Nhầm công trình, lễ hội, vùng văn hóa; dàn dựng giả làm tư liệu xác thực."],
+  ["TR04","Khởi hành – sân bay – ga","Tập trung đoàn, làm thủ tục, gửi hành lý, qua cửa lên máy bay, lên tàu; bảng chuyến bay đã che dữ liệu nhạy cảm.","Khách đứng ở sân bay chưa chắc là đoàn HBG; không lấy máy bay tĩnh thay thao tác làm thủ tục."],
+  ["TR05","Di chuyển trong hành trình","Khách lên/xuống xe, tàu, thuyền, cáp treo; hành lý được xếp; cảnh đường đi.","Xe tĩnh nếu yêu cầu khách lên xe; sai loại phương tiện/tuyến hoặc gán nhà cung cấp chưa xác minh."],
+  ["TR06","Đón tiếp – hỗ trợ khách","Hướng dẫn viên đón, cầm biển, hỗ trợ hành lý, hướng dẫn tập trung hoặc đưa khách lên xe.","Không nhầm khách giao lưu với đón khách; không tự nhận nhân sự là HBG khi chưa có căn cứ."],
+  ["TR07","Lưu trú – nghỉ dưỡng","Khách nhận phòng, nghỉ tại khách sạn/resort, sử dụng tiện ích; cảnh phòng, sảnh hoặc khuôn viên đúng cơ sở.","Không dùng khách sạn khác để minh họa hạng/phòng cụ thể; cảnh phòng tĩnh không phải check-in."],
+  ["TR08","Ẩm thực – ăn uống","Bữa ăn đoàn, món địa phương, nhà hàng, khách thưởng thức, chế biến món ăn.","Không gán món/bữa ăn vào giá tour khi chưa xác nhận; cảnh món ăn tĩnh không thay cho cảnh thưởng thức."],
+  ["TR09","Tham quan – hướng dẫn","Khách đi bộ tham quan, nghe thuyết minh, hướng dẫn viên chỉ dẫn tại địa điểm.","Không dùng toàn cảnh không có người thay cảnh hướng dẫn; sai địa điểm hoặc hoạt động."],
+  ["TR10","Trải nghiệm địa phương","Khách tham gia lớp nấu ăn, làm nghề thủ công, chợ, sinh hoạt và tương tác văn hóa có thật.","Không suy diễn khách tham gia chỉ vì đang quan sát; không gán trải nghiệm ngoài lịch trình."],
+  ["TR11","Hoạt động khám phá – vận động","Đi bộ khám phá, leo núi, kayak, đạp xe, hoạt động ngoài trời theo chương trình.","Sai độ khó hoặc điều kiện an toàn; không lấy người tạo dáng thay hành động đang thực hiện."],
+  ["TR12","Đoàn khách – cảm xúc","Khách trò chuyện, mỉm cười, chụp ảnh nhóm, gia đình/cặp đôi, tương tác tự nhiên.","Không suy ra hài lòng hay lời đánh giá từ nụ cười; không suy đoán quốc tịch/quan hệ từ ngoại hình."],
+  ["TR13","Team Building – gắn kết đội nhóm","Hoạt động nhóm có tổ chức, trò chơi, phối hợp, cổ vũ, thực hiện nhiệm vụ chung.","Không dùng ảnh đoàn đứng chụp thay hoạt động; không tự nhận HBG tổ chức khi chưa xác nhận."],
+  ["TR14","Du lịch doanh nghiệp – sự kiện","Hội họp, hội nghị, gala, khen thưởng, hoạt động doanh nghiệp trong hành trình.","Không lấy sự kiện độc lập làm bằng chứng tour; nếu cần cảnh chi tiết dùng SC01–SC10 của MR gốc."],
+  ["TR15","Tư vấn – chuẩn bị tour","Tư vấn lịch trình, họp chuẩn bị, kiểm tra danh sách, phân phòng, tài liệu, xác nhận dịch vụ.","Không để lộ hộ chiếu/thông tin khách; cảnh giấy tờ tĩnh không thay thao tác tư vấn/kiểm tra."],
+  ["TR16","Điều hành – phối hợp tại điểm đến","Trưởng đoàn/hướng dẫn viên trao đổi công việc, điều phối xe, điểm danh, phối hợp nhà cung cấp.","Không nhầm người trò chuyện xã giao; không gán quyền sở hữu/điều hành nếu không có hồ sơ."],
+  ["TR17","Chăm sóc – xử lý thay đổi","Hỗ trợ khách, cập nhật phương án, hướng dẫn an toàn, điều phối phát sinh có hồ sơ xác nhận.","Không dựng sự cố giả, không suy diễn nội dung trao đổi hoặc kết quả xử lý từ hình ảnh."],
+  ["TR18","Phản hồi – bằng chứng khách hàng","Phỏng vấn, phát biểu, phản hồi bằng hình/âm thanh có nguồn; khoảnh khắc đoàn được xác minh.","Không dùng lời trích thiếu ngữ cảnh, lời thoại AI giả khách; không biến cảnh cười thành lời chứng thực."],
+  ["TR19","Nhận diện – đội ngũ – năng lực","Cặp logo chính thức, đồng phục, văn phòng, đội ngũ thật, tài liệu pháp lý/chứng nhận được phép dùng.","Logo đối tác không phải logo HBG; không tự tạo logo, giấy phép, số liệu hoặc gán người chưa xác định."],
+  ["TR20","Thông tin sản phẩm – đồ họa","Bản đồ tuyến, thời lượng, lịch khởi hành, giá, quyền lợi, lời kêu gọi hành động; chèn từ dữ liệu duyệt.","Không tìm cảnh thay cho dữ kiện; không tự tạo giá/lịch/QR; bản đồ phải đúng tuyến và địa lý."],
+].map(([code,group,include,exclude])=>({code,group,include,exclude}));

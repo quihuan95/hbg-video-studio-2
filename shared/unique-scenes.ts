@@ -8,7 +8,8 @@ export function validateUniqueScenes(p: Project, shots: Shot[]) {
     if(b.missingFootage)continue;
     const asset=p.assets.find(a=>a.id===b.assetId);
     if(!asset)continue;
-    const matching=shots.filter(s=>normalize(s.file)===normalize(asset.path) && (asset.kind === "image" || (b.sourceInMs < s.endMs && b.sourceInMs+b.durationMs > s.startMs)));
+    const hash=asset.thumbnail?.match(/(?:^|[\\/])([a-f0-9]{64})\.jpg$/i)?.[1];
+    const matching=shots.filter(s=>(hash?s.hash===hash:normalize(s.file)===normalize(asset.path)) && (asset.kind === "image" || (b.sourceInMs < s.endMs && b.sourceInMs+b.durationMs > s.startMs)));
     // Legacy cache has no parent scene identity: conservatively use a source only once.
     const keys = new Set(matching.length ? matching.map(s=>s.sceneId || s.hash) : [normalize(asset.path)]);
     for(const key of keys) {

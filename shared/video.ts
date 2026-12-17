@@ -1,5 +1,25 @@
 import { timeline, voiceSignature, type Project, type Cue } from "./types";
 
+type Brand = Pick<Project, "logo" | "outro" | "outroDurationMs">;
+
+export function withBrand(p: Project, defaults: Brand, replace = false): Project {
+  if (p.brandApplied && !replace) return p;
+  if (!defaults.logo && !defaults.outro) return p;
+  const next = { ...p, brandApplied: true };
+  if (defaults.logo && (replace || !p.logo)) next.logo = defaults.logo;
+  if (defaults.outro && defaults.outroDurationMs && (replace || !p.outro)) {
+    const body = p.beats.length ? p.beats.reduce((ms,b) => ms + b.durationMs,0) : bodyDurationMs(p);
+    const duration = (body + defaults.outroDurationMs) / 1000;
+    if (duration <= 600) {
+      next.duration = duration;
+      next.outro = defaults.outro;
+      next.outroDurationMs = defaults.outroDurationMs;
+    }
+  }
+  if (next.logo !== p.logo || next.outro !== p.outro) delete next.output;
+  return next;
+}
+
 export function bodyDurationMs(p: Project): number {
   if (p.outro && !p.outroDurationMs)
     throw new Error("Chưa đọc được thời lượng outro. Hãy chọn lại file outro.");

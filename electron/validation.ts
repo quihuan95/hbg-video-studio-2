@@ -1,5 +1,10 @@
 import { planRowSchema } from "../shared/scene-library";
 import { z } from "zod";
+export const audioItem=z.object({
+  file:z.string().regex(/^(?:[a-f0-9-]{36}|Event-120bpm|07-Da-Lat-96bpm|01-Air|02-Soft-slide|03-Low-pulse|04-Soft-tick|05-Glass|06-Logo|Wind)\.wav$/),
+  name:z.string().max(255),kind:z.enum(["music","sfx"]),duration:z.number().int().positive().max(600000),
+  bpm:z.number().min(40).max(240).optional(),phase:z.number().min(0).max(1500).optional()
+});
 const text = z.string().max(20000);
 const path = z.string().max(32768);
 export const beatSchema = z.object({
@@ -19,7 +24,17 @@ export const beatSchema = z.object({
   durationMs: z.number().int().min(100).max(600000),
   sourceInMs: z.number().int().min(0).max(86400000),
 });
+export const chatSchema=z.object({
+  memoryKey:z.string().max(64).optional(),
+  turns:z.array(z.object({request:text,reply:z.string().max(4000)})).max(30),
+  proposal:z.object({duration:z.number().min(5).max(600),ratio:z.enum(["9:16","1:1","16:9"]),rows:z.array(planRowSchema).min(1).max(100)}).optional()
+});
 export const projectSchema = z.object({
+  planChat:chatSchema.optional(),
+  projectNotes:z.string().max(2000).optional(),
+  briefDocuments:z.array(z.object({name:z.string().max(512),text:text.min(1),enabled:z.boolean()})).max(15).optional(),
+  briefDraft:text.optional(),
+  genre:z.string().trim().max(100).optional(),
   keywordOpacity: z.number().min(0).max(1).optional(),
   keywordSoundEnabled: z.boolean().optional(),
   keywordSoundPath: path.optional(),
@@ -60,11 +75,17 @@ export const projectSchema = z.object({
     .max(5000),
   beats: z.array(beatSchema).max(500),
   flags: z.array(text).max(1000),
+  brandApplied: z.boolean().optional(),
   logo: path.optional(),
   outro: path.optional(),
   outroDurationMs: z.number().int().positive().optional(),
   musicPath: path.optional(),
   musicVolume: z.number().min(0).max(0.5).optional(),
+  musicChoice: audioItem.refine(x=>x.kind==="music").optional(),
+  sfxChoice: audioItem.refine(x=>x.kind==="sfx").optional(),
+  transition:z.enum(["auto","fade","dissolve","zoom","cut"]).optional(),
+  beatSync:z.boolean().optional(),
+  soundEnabled: z.boolean().optional(),
   musicEnabled: z.boolean().optional(),
   output: path.optional(),
   outputNotice: text.optional(),
@@ -79,7 +100,14 @@ export const projectSchema = z.object({
     .optional(),
   updatedAt: text,
 });
+export const reuseSchema = z.object({
+  genre:z.string().trim().max(100),
+  reuseDays:z.number().int().min(0).max(36500),
+  reuseVideos:z.number().int().min(0).max(10000),
+  reuseWholeFile:z.boolean(),
+});
 export const settingsSchema = z.object({
+  reuse:reuseSchema.optional(),
   geminiKey: z.string().max(500).default(""),
   geminiModel: z.string().min(1).max(100).default("gemini-3.8-flash"),
   openaiKey: z.string().max(500),

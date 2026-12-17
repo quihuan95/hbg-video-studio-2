@@ -15,12 +15,15 @@
     "test:smoke": "npm run build && node scripts/smoke.cjs"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
     "@ffmpeg-installer/win32-x64": "^4.1.0",
     "@ffprobe-installer/win32-x64": "^5.1.0",
     "@google/genai": "^3.3.0",
+    "google-auth-library": "^10.9.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "word-extractor": "^1.0.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

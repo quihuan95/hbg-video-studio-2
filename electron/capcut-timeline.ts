@@ -1,10 +1,11 @@
+import { bridges } from "../shared/mix";
 import { onScreenCues } from "../shared/sections";
 import { randomUUID as id } from "node:crypto";
 import { timeline, type Project } from "../shared/types";
 import { validateTimeline } from "../shared/video";
-import { textSafeZone } from "../shared/framing";
+import { foregroundScale, textSafeZone } from "../shared/framing";
 
-export function capcutTimeline(template: any, p: Project, paths: Map<string,string>) {
+export function capcutTimeline(template: any, p: Project, paths: Map<string,string>,sounds:import("../shared/soundtrack").SoundClip[]=[]) {
   validateTimeline(p, !!p.voicePath);
   const draft = structuredClone(template);
   const [width,height] = p.ratio === "9:16" ? [1080,1920] : p.ratio === "1:1" ? [1080,1080] : [1920,1080];
@@ -24,13 +25,15 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
     else {Object.assign(m,{width:w,height:h,has_audio:type==="video",crop_ratio:"free",crop_scale:1,crop:{upper_left_x:0,upper_left_y:0,upper_right_x:1,upper_right_y:0,lower_left_x:0,lower_left_y:1,lower_right_x:1,lower_right_y:1}});draft.materials.videos.push(m);}
     return mid;
   };
-  const visuals=track("video","Footage");
+  const visuals = track("video","Footage");
   for(const b of timeline(p)) {
     const a=p.assets.find(a=>a.id===b.assetId)!;
     const mid=material(a.path,a.kind==="image"?"photo":"video",Math.max(a.durationMs,b.durationMs),a.width,a.height);
     const clip=segment(mid,b.timelineInMs,b.durationMs,a.kind==="image"?0:b.sourceInMs,"video",0);
     if(p.backgroundFill === "blur" && !a.placeholder) {
-      // Native canvas blur duplicates this clip behind its uncropped, fitted foreground.
+      if (a.kind === "video" && clip.clip) {
+        clip.clip.scale = {x: foregroundScale, y: foregroundScale};
+      }
       const canvasId=id();
       draft.materials.canvases.push({id:canvasId,type:"canvas_blur",blur:0.5,color:"#00000000",source_platform:0});
       clip.extra_material_refs.push(canvasId);
@@ -41,17 +44,129 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
     }
     visuals.segments.push(clip);
   }
-  const body=p.beats.reduce((sum,b)=>sum+b.durationMs,0);
-  if(p.outro)visuals.segments.push(segment(material(p.outro,"video",p.outroDurationMs!),body,p.outroDurationMs!,0,"video"));
-  if(p.voicePath){const voice=track("audio","ElevenLabs voice");voice.segments.push(segment(material(p.voicePath,"audio",p.voiceDurationMs!),0,p.voiceDurationMs!,0,"audio"));}
-  const addTexts=(name:string,cues:{text:string;startMs:number;endMs:number}[],y:number,size:number)=>{
-    const t=track("text",name);
-    const safe=textSafeZone(width);
-    for(const c of cues){if(!c.text.trim())continue;const mid=id();draft.materials.texts.push({id:mid,type:"subtitle",alignment:1,typesetting:0,line_feed:1,line_max_width:safe.ratio,force_apply_line_max_width:true,fixed_width:-1,fixed_height:-1,oneline_cutoff:false,font_size:size,text_color:"#FFFFFF",content:JSON.stringify({text:c.text,styles:[{range:[0,c.text.length],size,fill:{content:{solid:{color:[1,1,1]}}},bold:true}],layer_weight:1}),global_alpha:1,background_alpha:0,background_color:"",background_style:0,background_round_radius:0.12,background_height:0.14,background_width:0.14,background_horizontal_offset:0,background_vertical_offset:0,check_flag:7});t.segments.push(segment(mid,c.startMs,c.endMs-c.startMs,0,"text",1,y));}
+  // Bind effects to the editable source clips. Never bake placeholder pixels
+  // into a second video layer that would survive a Replace in CapCut.
+  draft.materials.transitions=[];
+  const key=(seg:any,property_type:string,time_offset:number,value:number)=>{
+    let group=seg.common_keyframes.find((k:any)=>k.property_type===property_type);
+    if(!group){
+      group={id:id(),material_id:"",property_type,keyframe_list:[]};
+      seg.common_keyframes.push(group);
+    }
+    group.keyframe_list.push({id:id(),curveType:"Line",time_offset,values:[value],
+      left_control:{x:0,y:0},right_control:{x:0,y:0},graphID:"",string_value:""});
   };
-  addTexts("Subtitles",p.captionCues || timeline(p).map(b=>({text:b.caption,startMs:b.timelineInMs,endMs:b.timelineOutMs})),-0.56,8);
+  for(const cut of bridges(p)){
+    const a=visuals.segments[cut.index-1],b=visuals.segments[cut.index];
+    const before=p.assets.find(x=>x.id===p.beats[cut.index-1].assetId)!;
+    const after=p.assets.find(x=>x.id===p.beats[cut.index].assetId)!;
+    const shift=cut.center*1000-b.target_timerange.start;
+    // Stills have unlimited handles. Do not pull in unapproved footage.
+    if(shift && before.kind==="image" && after.kind==="image"){
+      a.target_timerange.duration+=shift;
+      b.target_timerange.start+=shift;
+      b.target_timerange.duration-=shift;
+      for(const clip of [a,b]){
+        clip.source_timerange.duration=clip.target_timerange.duration;
+        const m=draft.materials.videos.find((v:any)=>v.id===clip.material_id);
+        m.duration=Math.max(m.duration,clip.target_timerange.duration);
+      }
+    }
+    const end=a.target_timerange.duration;
+    const half=Math.min(300000,Math.floor(Math.min(end,b.target_timerange.duration)/2));
+    if(cut.mode==="fade"){
+      key(a,"KFTypeAlpha",end-half,1);
+      key(a,"KFTypeAlpha",end,0);
+      key(b,"KFTypeAlpha",0,0);
+      key(b,"KFTypeAlpha",half,1);
+      continue;
+    }
+    const transition=id();
+    draft.materials.transitions.push({id:transition,type:"transition",name:"Cross Dissolve",
+      effect_id:"6724845717472416269",resource_id:"6724845717472416269",platform:"all",
+      duration:half*2,is_overlap:true,category_id:"",category_name:""});
+    a.extra_material_refs.push(transition);
+    if(cut.mode==="zoom"){
+      for(const axis of ["X","Y"]){
+        const left=a.clip.scale[axis.toLowerCase()],right=b.clip.scale[axis.toLowerCase()];
+        key(a,"KFTypeScale"+axis,end-half,left);
+        key(a,"KFTypeScale"+axis,end,left*1.08);
+        key(b,"KFTypeScale"+axis,0,right*1.08);
+        key(b,"KFTypeScale"+axis,half,right);
+      }
+    }
+  }
+  const body=p.beats.reduce((sum,b)=>sum+b.durationMs,0);
+
+  if(p.voicePath){const voice=track("audio","ElevenLabs voice");voice.segments.push(segment(material(p.voicePath,"audio",p.voiceDurationMs!),0,p.voiceDurationMs!,0,"audio"));}
+  for(const name of new Set(sounds.map(c=>c.track))){
+    const layer=track("audio",name);
+    for(const c of sounds.filter(c=>c.track===name))
+      layer.segments.push(segment(material(c.file,"audio",c.duration),c.start,c.duration,0,"audio",c.gain));
+  }
+  const addTexts = (name: "Subtitles" | "Text on-screen", cues: {text:string;startMs:number;endMs:number}[]) => {
+    const title = name === "Text on-screen";
+    const size = title ? 20 : 8;
+    const scale = title ? 0.43 : 1;
+    // CapCut wraps text before applying the clip scale.
+    const lineWidth = textSafeZone(width).ratio / scale;
+    const fontPath = "C:/Windows/Fonts/Montserrat-Regular.ttf";
+    const t = track("text", name);
+    for (const c of cues) {
+      if (!c.text.trim()) continue;
+      const mid = id();
+      const style = {
+        range: [0, c.text.length], size, bold: !title,
+        fill: {content: {solid: {color: [1,1,1]}}},
+        ...(title ? {font: {path: fontPath, id: ""}} : {}),
+      };
+      draft.materials.texts.push({
+        id: mid, type: title ? "text" : "subtitle", alignment: 1, typesetting: 0, line_feed: 1,
+        line_max_width: lineWidth, force_apply_line_max_width: true,
+        fixed_width: -1, fixed_height: -1, oneline_cutoff: false, font_size: size, text_color: "#FFFFFF",
+        ...(title ? {font_name: "Montserrat", font_path: fontPath} : {}),
+        content: JSON.stringify({text:c.text, styles:[style], layer_weight:1}),
+        global_alpha: 1, background_alpha: title ? 1 : 0, background_color: title ? "#000000" : "",
+        background_style: title ? 1 : 0, background_round_radius: 0.12,
+        background_height: 0.14, background_width: 0.14,
+        // CapCut stores the centered slider position (50%) as zero displacement.
+        background_horizontal_offset: 0, background_vertical_offset: 0, check_flag: 7,
+      });
+      const item = segment(mid, c.startMs, c.endMs-c.startMs, 0, "text", 1, title ? 0.55 : -0.56);
+      if (title && item.clip) {
+        item.clip.scale = {x:scale, y:scale};
+        item.clip.alpha = 0.5;
+      }
+      t.segments.push(item);
+    }
+  };
+  addTexts("Subtitles",p.captionCues || timeline(p).map(b=>({text:b.caption,startMs:b.timelineInMs,endMs:b.timelineOutMs})));
   const titles = onScreenCues(p);
-  if(titles.length) addTexts("Text on-screen",titles,0.55,9);
-  if(p.logo){const total=Math.round(p.duration*1000);const logo=track("video","Logo");const seg=segment(material(p.logo,"photo",total),0,total,0,"video",0,0.76);seg.clip!.scale={x:0.25,y:0.25};seg.clip!.transform.x=-0.6;logo.segments.push(seg);}
+  if (titles.length) addTexts("Text on-screen",titles);
+  if (p.logo) {
+    const fullFrame = p.logo.endsWith("Logo only - 9x16.png");
+    const total = fullFrame ? body : Math.round(p.duration*1000);
+    const logo = track("video","Logo");
+    const mid = material(p.logo,"photo",total,fullFrame ? 3000 : 0,fullFrame ? 5333 : 0);
+    const seg = segment(mid,0,total,0,"video",0);
+    if (!fullFrame && seg.clip) {
+      seg.clip.scale = {x:0.25,y:0.25};
+      seg.clip.transform = {x:-0.6,y:0.76};
+    }
+    logo.segments.push(seg);
+  }
+  for (const [i, layer] of draft.tracks.entries()) {
+    for (const item of layer.segments) {
+      item.render_index = layer.type === "text" ? 14000 + i : i;
+      item.track_render_index = i;
+    }
+  }
+  if (p.outro && p.outroDurationMs) {
+    const standard = p.outro.endsWith("OUTRO 9x16 3s.mp4");
+    const mid = material(p.outro,"video",p.outroDurationMs,standard ? 1080 : width,standard ? 1920 : height);
+    const clip = segment(mid,body,p.outroDurationMs,0,"video");
+    clip.render_index = 0;
+    visuals.segments.push(clip);
+  }
   return draft;
 }

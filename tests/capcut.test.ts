@@ -40,7 +40,8 @@ test("blur fill uses editable source and native blurred canvas without changing 
  const s=d.tracks[0].segments[0];
  assert.equal(d.materials.canvases[0].type,"canvas_blur");
  assert.ok(s.extra_material_refs.includes(d.materials.canvases[0].id));
- assert.deepEqual(s.clip.scale,{x:1,y:1});
+ assert.deepEqual(s.clip.scale,{x:1.37,y:1.37});
+ assert.deepEqual(s.clip.transform,{x:0,y:0});
  assert.equal(s.source_timerange.start,2000000);
  assert.equal(s.target_timerange.duration,5000000);
  assert.equal(s.volume,0);
@@ -49,4 +50,73 @@ test("blur fill uses editable source and native blurred canvas without changing 
  const cropped=capcutTimeline({},p,new Map([["a.mp4","copied.mp4"]]));
  assert.equal(cropped.materials.canvases.length,0);
  assert.ok(cropped.tracks[0].segments[0].clip.scale.x>1);
+});
+
+test("Scene styling and HBG end layers stay separate from subtitles", () => {
+  const p = createProject();
+  p.duration = 8.033;
+  p.logo = "Logo only - 9x16.png";
+  p.outro = "OUTRO 9x16 3s.mp4";
+  p.outroDurationMs = 3033;
+  p.assets = [{id:"a",name:"a",path:"a.mp4",kind:"video",durationMs:5000,width:1080,height:1920}];
+  p.scenePlan = [{name:"Hook",visuals:"",codes:"SC05",voice:"",seconds:5,onScreen:"Gala Dinner\nMột đêm Gala trong khán phòng hay ngoài trời lung linh?"}];
+  p.beats = [{id:"b",assetId:"a",durationMs:5000,sourceInMs:0,voice:"",caption:"Subtitle",overlay:"",planSegment:"Hook"}];
+  const paths = new Map([p.logo,p.outro,"a.mp4"].map(file => [file,file]));
+  const d = capcutTimeline({},projectSchema.parse(p),paths);
+  const [caption,title] = d.materials.texts;
+  assert.equal(caption.font_size,8);
+  assert.equal(caption.background_alpha,0);
+  assert.equal(title.font_name,"Montserrat");
+  assert.equal(title.font_size,20);
+  const content = JSON.parse(title.content);
+  assert.equal(content.styles[0].font.path,"C:/Windows/Fonts/Montserrat-Regular.ttf");
+  assert.equal(content.text,"Gala Dinner\nMột đêm Gala trong khán phòng\nhay ngoài trời lung linh?");
+  assert.equal(JSON.parse(caption.content).text,"Subtitle");
+  assert.equal(title.background_alpha,1);
+  assert.deepEqual([title.background_width,title.background_height,title.background_horizontal_offset,title.background_vertical_offset],[0.14,0.14,0,0]);
+  const first = (name:string) => d.tracks.find((track:any) => track.name === name).segments[0];
+  assert.equal(first("Subtitles").clip.alpha,1);
+  assert.equal(first("Text on-screen").clip.alpha,0.5);
+  assert.deepEqual(first("Text on-screen").clip.scale,{x:0.43,y:0.43});
+  assert.ok(!d.tracks.some((track:any) => track.name === "Ending"));
+  assert.equal(first("Logo").target_timerange.duration,5000000);
+  assert.equal(d.tracks[0].segments[0].target_timerange.start,0);
+  assert.equal(d.tracks[0].segments[1].target_timerange.start,5000000);
+  assert.equal(d.tracks[0].segments[1].target_timerange.duration,3033000);
+  for (const name of ["Logo","Subtitles","Text on-screen"]) assert.equal(first(name).target_timerange.start,0);
+});
+import { withBrand } from "../shared/video";
+
+test("Legacy projects keep their cuts, custom logo and explicit removals on re-export", () => {
+  const old = createProject();
+  old.duration = 50;
+  old.logo = "custom.png";
+  const defaults = {logo:"logo.png", outro:"out.mp4", outroDurationMs:3033};
+  const restored = withBrand(old, defaults);
+  assert.equal(restored.duration, 53.033);
+  assert.equal(restored.logo, old.logo);
+
+  const saved = projectSchema.parse({...restored, logo:undefined, ending:"Ending.mov", endingDurationMs:4267});
+  assert.ok(!("ending" in saved));
+  assert.equal(withBrand(saved, defaults).logo, undefined);
+  assert.equal(withBrand(saved, defaults, true).duration, 53.033);
+});
+
+test("CapCut transitions stay on replaceable placeholders without baked overlays",()=>{
+ const p=createProject();
+ p.duration=16;
+ for(let i=0;i<4;i++){
+   const key=String(i);
+   p.assets.push({id:key,name:key,path:key,kind:"image",durationMs:0,width:1080,height:1920,placeholder:true});
+   p.beats.push({id:key,assetId:key,durationMs:4000,sourceInMs:0,voice:"",caption:"",overlay:"",usePlaceholder:true});
+ }
+ const d=capcutTimeline({},p,new Map(p.assets.map(a=>[a.path,a.path])));
+ const clips=d.tracks[0].segments;
+ assert.equal(d.materials.videos.length,4);
+ assert.equal(d.materials.transitions.length,2);
+ assert.equal(d.materials.transitions[0].duration,600000);
+ assert.ok(clips[0].extra_material_refs.includes(d.materials.transitions[0].id));
+ assert.equal(clips[1].common_keyframes[0].keyframe_list.at(-1).values[0],1.08);
+ assert.equal(clips[3].common_keyframes[0].property_type,"KFTypeAlpha");
+ assert.equal(clips[3].common_keyframes[0].keyframe_list[0].values[0],0);
 });

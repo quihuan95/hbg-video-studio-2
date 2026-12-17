@@ -29,7 +29,25 @@ export interface Beat {
   durationMs: number;
   sourceInMs: number;
 }
+export interface FootageUse {
+  projectId:string; title:string; genre:string; at:number; format:string; output:string;
+  startMs:number; endMs:number; codes:string[];
+}
+export interface StockItem {
+  asset:Asset; uses:FootageUse[]; tags:string[]; analyzed:number;
+}
+export interface BriefDocument {name:string;text:string;enabled:boolean}
+export interface PlanChat {
+  memoryKey?:string;
+  turns:{request:string;reply:string}[];
+  proposal?:{duration:number;ratio:Project["ratio"];rows:import("./scene-library").PlanRow[]};
+}
 export interface Project {
+  planChat?:PlanChat;
+  projectNotes?:string;
+  briefDocuments?:BriefDocument[];
+  briefDraft?:string;
+  genre?:string;
   keywordOpacity?: number;
   keywordSoundEnabled?: boolean;
   keywordSoundPath?: string;
@@ -54,11 +72,17 @@ export interface Project {
   assets: Asset[];
   beats: Beat[];
   flags: string[];
+  brandApplied?: boolean;
   logo?: string;
   outro?: string;
   outroDurationMs?: number;
   musicPath?: string;
   musicVolume?: number;
+  musicChoice?: import("./mix").AudioItem;
+  sfxChoice?: import("./mix").AudioItem;
+  transition?: "auto"|"fade"|"dissolve"|"zoom"|"cut";
+  beatSync?: boolean;
+  soundEnabled?: boolean;
   musicEnabled?: boolean;
   output?: string;
   outputNotice?: string;
@@ -73,7 +97,16 @@ export interface Cue {
   endMs: number;
   text: string;
 }
+export interface ReusePolicy {
+  genre:string;
+  reuseDays:number;
+  reuseVideos:number;
+  reuseWholeFile:boolean;
+}
+export const defaultReuse:ReusePolicy={genre:"",reuseDays:30,reuseVideos:5,reuseWholeFile:false};
+
 export interface Settings {
+  reuse?:ReusePolicy;
   geminiKey: string;
   geminiModel: string;
   openaiKey: string;
@@ -83,6 +116,7 @@ export interface Settings {
   voiceModel: string;
 }
 export interface SettingsStatus {
+  reuse?:ReusePolicy;
   geminiConfigured: boolean;
   geminiModel: string;
   openaiConfigured: boolean;
@@ -97,13 +131,23 @@ export interface Progress {
   message: string;
   percent: number;
 }
+export type BriefSource = {
+  name?:string;
+  pages:{name:string;text:string}[];
+  files?:{name:string;url:string}[];
+};
 export interface StudioApi {
+  readBrief(link?:string):Promise<BriefSource|undefined>;
+  googleBrief(action:"connect"|"disconnect"|"status"):Promise<boolean>;
+  footageStock():Promise<StockItem[]>;
+  searchSceneCodes(query:string,rows:import("./scene-library").SceneDefinition[]):Promise<string[]>;
   sceneLibrary(): Promise<import("./scene-library").SceneDefinition[]>;
-  saveSceneLibrary(rows: import("./scene-library").SceneDefinition[]): Promise<import("./scene-library").SceneDefinition[]>;
-  analyzerSnapshot(guide?: string): Promise<import("./analyzer").AnalyzerSnapshot>;
+  sceneCatalog(): Promise<import("./scene-library").SceneCatalog>;
+  saveSceneLibrary(rows: import("./scene-library").SceneDefinition[], groups?: string[]): Promise<import("./scene-library").SceneDefinition[]>;
+  analyzerSnapshot(guide?: string, tour?: boolean|"all"): Promise<import("./analyzer").AnalyzerSnapshot>;
   scenePreview(request: { file:string; startMs:number; durationMs:number; ratio?:Project["ratio"]; fill?:Project["backgroundFill"] }): Promise<{file:string; durationMs:number}>;
   shotPreview(id: string): Promise<string>;
-  fillMissingScenes(project: Project): Promise<{project:Project; filled:number; remaining:number; missing:number[]}>;
+  fillMissingScenes(project: Project): Promise<{project:Project; filled:number; excluded?:number; unavailable?:number; added?:number; remaining:number; missing:number[]}>;
   reviewSceneShot(project: Project, beatId: string, shotId: string): Promise<{matches: boolean; reason: string}>;
   analyzeSceneFile(project: Project, assetId: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerRun(project: Project, options: import("./analyzer").AnalyzerOptions, shotId?: string): Promise<import("./analyzer").AnalyzerSnapshot>;
@@ -115,6 +159,9 @@ export interface StudioApi {
   save(project: Project): Promise<void>;
   importFootage(singleFile?: boolean): Promise<Asset[]>;
   selectFile(kind: "logo" | "outro"): Promise<string | undefined>;
+  brandDefaults(): Promise<Pick<Project, "logo" | "outro" | "outroDurationMs">>;
+  libraryAudio(kind?: "music"|"sfx"):Promise<import("./mix").AudioItem[]>;
+  previewSound(p: Project): Promise<string>;
   outroInfo(file: string): Promise<number>;
   settings(): Promise<SettingsStatus>;
   savedOpenAIKey(): Promise<string>;
@@ -123,13 +170,15 @@ export interface StudioApi {
   exportSettings(settings: Settings, includeKeys: boolean): Promise<string | undefined>;
   importSettings(): Promise<SettingsStatus | undefined>;
   analyze(project: Project): Promise<Project>;
+  discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat>;
   applyPlan(project: Project): Promise<Project>;
-  translateCaptions(project: Project): Promise<Project>;
+  translateCaptions(project: Project, indices?: number[]): Promise<Project>;
   preparePlaceholders(project: Project): Promise<Project>;
   voice(project: Project): Promise<Project>;
   render(project: Project): Promise<Project>;
   saveVideoCopy(project: Project): Promise<Project>;
   exportPlan(project: Project): Promise<string | undefined>;
+  capCutRoot(chooseIfMissing?:boolean):Promise<string|undefined>;
   chooseCapCutDraft(existing?: string): Promise<string | undefined>;
   exportCapCut(project: Project, destination?: string): Promise<string>;
   jobActive(): Promise<boolean>;
@@ -138,6 +187,7 @@ export interface StudioApi {
   onProgress(callback: (progress: Progress) => void): () => void;
 }
 export const createProject = (): Project => ({
+  backgroundFill: "blur",
   avoidRepeatedShots: true,
   version: 1,
   id: crypto.randomUUID(),

@@ -1,4 +1,4 @@
-import {libraryGuide,type SceneDefinition} from "../shared/scene-library";
+import {analysisGuide,usesTour,type SceneDefinition} from "../shared/scene-library";
 import { ShotVideo } from "./ShotVideo";
 import React, { useEffect, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
@@ -7,7 +7,7 @@ import { matchingLabels, sceneLabels, usableForScript, optionsSchema, type Analy
 
 export function FootageAnalyzer({ api, project, busy, library }: { library: SceneDefinition[]; api?: StudioApi; project: Project; busy: boolean }) {
   const legacy = project.scenePlan?.length ? undefined : project.sceneGuide;
-  const guide = legacy || libraryGuide(library);
+  const guide = legacy || analysisGuide(library,usesTour(project));
   const [data, setData] = useState<AnalyzerSnapshot>();
   const [options] = useState(() => optionsSchema.parse({}));
   const [label, setLabel] = useState("");
@@ -19,7 +19,7 @@ export function FootageAnalyzer({ api, project, busy, library }: { library: Scen
   const [confirming, setConfirming] = useState<string>();
   const refresh = () => {
     if (!api?.analyzerSnapshot) { setMessage("Hãy đóng và mở lại ứng dụng để nạp Footage Analyzer mới."); return; }
-    api.analyzerSnapshot(legacy).then(setData).catch(e => setMessage(e.message));
+    api.analyzerSnapshot(legacy,usesTour(project)).then(setData).catch(e => setMessage(e.message));
   };
   useEffect(() => { setData(undefined); setLabel(""); setSelected(undefined); refresh(); }, [project.id, guide]);
   useEffect(() => api?.onProgress(p => { if (p.stage === "analyze") { setMessage(p.message); refresh(); } }), [api, project.id, guide]);
@@ -102,9 +102,11 @@ export function FootageAnalyzer({ api, project, busy, library }: { library: Scen
       <label>Mô tả<textarea value={edit.semantic?.description || ""} onChange={e => setEdit({ ...edit, semantic: { ...edit.semantic!, description: e.target.value } })} /></label>
       <label>Tags (phân cách dấu phẩy)<input value={edit.semantic?.tags?.join(", ") || ""} onChange={e => setEdit({ ...edit, semantic: { ...edit.semantic!, tags: e.target.value.split(",").map(t => t.trim()) } })} /></label>
       <label>Bối cảnh đã xác nhận: quốc gia / địa danh / sự kiện<input value={edit.confirmedContext || ""} onChange={e => setEdit({ ...edit, confirmedContext: e.target.value })} /></label>
-      <label><input type="checkbox" checked={!!edit.verified} onChange={e => setEdit({ ...edit, verified: e.target.checked })} /> Tôi đã kiểm tra nội dung và bối cảnh</label>
-      <button onClick={() => api?.analyzerEdit(edit.id, { startMs: edit.startMs, endMs: edit.endMs, description: edit.semantic?.description || "", tags: edit.semantic?.tags || [], confirmedContext: edit.confirmedContext || "", verified: !!edit.verified }).then(() => { setEdit(undefined); refresh(); }).catch(e => setMessage(e.message))}>Lưu</button>
-      <button onClick={() => setEdit(undefined)}>Đóng</button>
+      <label className="shot-verified"><input type="checkbox" checked={!!edit.verified} onChange={e => setEdit({ ...edit, verified: e.target.checked })} /> Tôi đã kiểm tra nội dung và bối cảnh</label>
+      <div className="action-row shot-edit-actions">
+      <button className="primary" onClick={() => api?.analyzerEdit(edit.id, { startMs: edit.startMs, endMs: edit.endMs, description: edit.semantic?.description || "", tags: edit.semantic?.tags || [], confirmedContext: edit.confirmedContext || "", verified: !!edit.verified }).then(() => { setEdit(undefined); refresh(); }).catch(e => setMessage(e.message))}>Lưu</button>
+      <button className="secondary" onClick={() => setEdit(undefined)}>Đóng</button>
+      </div>
     </section></div>}
   </section>;
 }

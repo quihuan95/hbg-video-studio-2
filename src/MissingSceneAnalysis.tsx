@@ -1,3 +1,4 @@
+import {usesTour} from "../shared/scene-library";
 import { ScenePreview } from "./ScenePreview";
 import React, { useEffect, useState } from "react";
 import type { Asset, Beat, Project, StudioApi } from "../shared/types";
@@ -98,7 +99,7 @@ export function MissingSceneAnalysis({ api, project, beat, run, onAssign }: {
         }
         return false;
       };
-      const cache = await api.analyzerSnapshot(guide);
+      const cache = await api.analyzerSnapshot(guide,usesTour(project));
       if (await findNext(cache)) return;
       if (blocked) {
         setStatus("Đã hết gợi ý đáp ứng tiêu chí trong dữ liệu đã lưu. Phân tích footage mới cần kết nối OpenAI.");
@@ -124,8 +125,8 @@ export function MissingSceneAnalysis({ api, project, beat, run, onAssign }: {
     } else void search("");
   }
   return <div className="footage-picker-content">
-    <button type="button" className="secondary" onClick={() => search("")}>Phân tích kỹ và tìm footage cho cảnh này</button>
-    <button type="button" className="secondary" onClick={changeSegment}>Đổi đoạn khác</button>
+    <button type="button" className="secondary" onClick={() => search("")}>Phân tích kỹ và tìm footage (dùng API)</button>
+    <button type="button" className="secondary" onClick={changeSegment}>Đổi đoạn khác{resultList.findIndex(c=>c.shot.id===selected?.shot.id)+1>=resultList.length?" (dùng API)":""}</button>
     {status && <p role="status">{status}</p>}
     {ipError && <div role="status">{ipError} <button type="button" className="secondary" onClick={() => search(fileId, true)}>Thử lại với OpenAI</button></div>}
     {open && <>

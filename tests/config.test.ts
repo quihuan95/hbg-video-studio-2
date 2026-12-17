@@ -27,3 +27,10 @@ test("invalid or unsupported config is rejected without changing current setting
   }
   assert.deepEqual(settings, original);
 });
+
+test("reuse rules survive backup and importing older settings", () => {
+  const reuse = { genre: "Gala", reuseDays: 0, reuseVideos: 3, reuseWholeFile: true };
+  const local = { ...settings, reuse };
+  assert.deepEqual(importConfig(JSON.stringify(exportConfig(local, false)), settings).reuse, reuse);
+  assert.deepEqual(importConfig(JSON.stringify(exportConfig(settings, false)), local).reuse, reuse);
+});

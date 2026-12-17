@@ -1,4 +1,4 @@
-// Offline integration check: generated fixtures only; no provider API calls.
+﻿// Offline integration check: generated fixtures only; no provider API calls.
 const { app, BrowserWindow, dialog } = require("electron");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -112,12 +112,18 @@ const project = {
 };
 fs.writeFileSync(
   path.join(app.getPath("userData"), "projects.json"),
-  JSON.stringify([project]),
+  JSON.stringify([{...project,brandApplied:true,outro,outroDurationMs:1000,duration:6}]),
 );
+const xlsx=require("@e965/xlsx");
+const briefFile=path.join(work,"brief.xlsx");
+const workbook=xlsx.utils.book_new();
+xlsx.utils.book_append_sheet(workbook,xlsx.utils.aoa_to_sheet([["Không gửi nội dung này"]]),"Khác");
+xlsx.utils.book_append_sheet(workbook,xlsx.utils.aoa_to_sheet([["Làm video Gala"]]),"Kịch bản");
+xlsx.writeFile(workbook,briefFile);
 let saveCount = 0;
-dialog.showOpenDialog = async () => ({
+dialog.showOpenDialog = async (_parent, options) => ({
   canceled: false,
-  filePaths: [fixtures],
+  filePaths: [options.filters?.[0]?.extensions.includes("xlsx") ? briefFile : options?.properties?.includes("openFile") ? video : fixtures],
 });
 dialog.showSaveDialog = async () => ({
   canceled: false,
@@ -128,11 +134,58 @@ let guidedAsset;
 const guide = "Vận hành thiết bị: tay thao tác trên bàn điều khiển";
 const reply = value => Response.json({output:[{content:[{type:"output_text", text:JSON.stringify(value)}]}]});
 let voiceRequests = 0;
+let chatCalls=0,captionCalls=0;
 let rewriteRequests = 0;
 const originalFetch = global.fetch;
 global.fetch = async (url, options) => {
+  if (String(url)==="https://docs.google.com/document/d/ExampleDoc13/export?format=txt")return new Response("Nội dung Docs");
+  if (String(url)==="https://docs.google.com/spreadsheets/d/ExampleSheet13/export?format=csv&gid=123")return new Response("TR01,Đà Lạt cuối năm – đồi thông");
+  if (String(url)==="https://drive.usercontent.google.com/download?id=ExampleFile13&export=download")return new Response(fs.readFileSync(briefFile));
   if (String(url) === "https://api.openai.com/v1/responses") {
     const body = JSON.parse(options.body);
+    if(body.text?.format?.schema?.properties?.captions){
+      captionCalls++;
+      const prompt=body.input[0].content[0].text;
+      assert.ok(!prompt.includes("Giữ nguyên"));
+      return reply({captions:["Hello HBG"]});
+    }
+    if(body.text?.format?.schema?.properties?.matches){
+      const parts=body.input[0].content;
+      assert.equal(parts.length,1);
+      const {query,library}=JSON.parse(parts[0].text);
+      assert.equal(query,"san bay");
+      assert.equal(library.length,20);
+      assert.ok(library.every(r=>r.length===4 && r[0].startsWith("TR")));
+      return reply({matches:["TR04","TR04","SC01"]});
+    }
+    if(body.text?.format?.schema?.properties?.rows){
+      chatCalls++;
+      const parts=body.input[0].content;
+      assert.equal(parts.length,1);
+      assert.equal(parts[0].type,"input_text");
+      assert.ok(!parts[0].text.includes(video));
+      assert.ok(!parts[0].text.includes("Không gửi nội dung này"));
+      const c=JSON.parse(parts[0].text.split("\n").pop());
+      assert.equal(c.globalRules,"Giọng kể tự nhiên.");
+      assert.equal(c.projectNotes,chatCalls===1?undefined:"Gala cuối năm");
+      assert.equal(c.documents.length,1);
+      assert.equal(c.documents[0].text,"Làm video Gala");
+      if(chatCalls===2){
+        assert.deepEqual(c.recentConversation,[{user:"Gala cuối năm",assistant:"Đã phác thảo video Gala."}]);
+        assert.ok(!("turns" in c));
+        assert.ok("reply" in body.text.format.schema.properties);
+        assert.equal(body.max_output_tokens,4096);
+        assert.ok(body.instructions.includes("Trò chuyện tự nhiên"));
+        assert.equal(c.rows[0].name,"Gala");
+        assert.equal(c.request,"Sửa tên thành Hậu trường");
+      }
+      if(c.request==="Bạn thấy mở đầu thế nào?"){
+        assert.equal(c.recentConversation.at(-1).assistant,"Đã sửa tên.");
+        return reply({intent:"chat",reply:"Mình thích mở bằng cảnh lên đèn.",projectRules:[],rows:[],duration:60,ratio:"1:1"});
+      }
+      return reply({intent:"plan",reply:chatCalls===1?"Đã phác thảo video Gala.":"Đã sửa tên.",projectRules:["Gala cuối năm","Không gửi nội dung này"],duration:c.outroSeconds+5,ratio:"9:16",
+        rows:[{name:chatCalls===1?"Gala":"Hậu trường",seconds:5,voice:"Xin chào HBG",visuals:"Kiểm tra đường truyền ảnh",codes:"SC05",onScreen:"HBG"}]});
+    }
     if (body.text?.format?.name === "shot_analysis") {
       classifyCalls++;
       const parts = body.input[0].content;
@@ -228,8 +281,15 @@ app.on("browser-window-created", (_event, window) => {
     try {
       const waitFor = (expression) =>
         window.webContents.executeJavaScript(
-          `new Promise((resolve, reject) => { const started = Date.now(); const timer = setInterval(() => { if (${expression}) { clearInterval(timer); resolve(true); } else if(Date.now() - started > 5000) { clearInterval(timer); reject(new Error('UI readiness timeout')); } }, 20); })`,
+          `new Promise((resolve, reject) => { const started = Date.now(); const timer = setInterval(() => { if (${expression}) { clearInterval(timer); resolve(true); } else if(Date.now() - started > 5000) { clearInterval(timer); reject(new Error('UI readiness timeout '+${JSON.stringify(expression)})); } }, 20); })`,
         );
+      await waitFor("document.querySelector('.logo-preview img')?.naturalWidth>0 && document.querySelector('.outro-preview')?.readyState>=2");
+      await window.webContents.executeJavaScript("document.querySelector('.outro-preview').play()",true);
+      await waitFor("document.querySelector('.outro-preview').currentTime>0.05");
+      await window.webContents.executeJavaScript("document.querySelector('.outro-preview').pause()");
+      assert.ok(await window.webContents.executeJavaScript("document.querySelectorAll('.ratios button').length===3 && !document.body.innerText.includes('Thời lượng mục tiêu')"));
+      assert.ok(await window.webContents.executeJavaScript("['logo','outro'].every(kind=>document.querySelector('.'+kind+'-preview').closest('.brand-asset').querySelector('.brand-remove').ariaLabel.includes(kind)) && !document.querySelector('.brand-actions')"));
+      console.log("PASS: logo loaded, outro played and ratio-only settings");
       await waitFor(
         `document.querySelector('.sidebar')?.innerText.includes('Kiểm tra offline')`,
       );
@@ -292,8 +352,8 @@ app.on("browser-window-created", (_event, window) => {
       console.log("Smoke: checking media protocol");
       guidedAsset = assets.find(a => a.path === video);
       const call = (method, ...args) => window.webContents.executeJavaScript(
-        "window.studio." + method + "(..." + JSON.stringify(args) + ")"
-      );
+        "(async()=>{try{return {value:await window.studio." + method + "(..." + JSON.stringify(args) + ")}}catch(e){return {error:e.message}}})()"
+      ).then(result=>{if(result.error) throw new Error(method+" "+result.error);return result.value;});
       await call("saveSettings", {openaiKey:"offline-test-only", elevenKey:"offline-test-only", model:"gpt-4.1-mini", voiceId:"offline-voice", voiceModel:"eleven_multilingual_v2"});
       const guided = {...project, title:"", id:randomUUID(), sceneGuide:guide, assets:[guidedAsset], beats:[], musicEnabled:false};
       const analyzed = await call("analyze", guided);
@@ -307,24 +367,304 @@ app.on("browser-window-created", (_event, window) => {
       const library = await call("sceneLibrary");
       assert.ok(library.some(r => r.code === "SC05"));
       await call("saveSceneLibrary", library);
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(work, "userdata","scene-library.json"), "utf8")), library);
-      const coded = {...guided, sceneGuide:undefined, scenePlan:[{name:"Hook",visuals:"Toàn cảnh",voice:"Xin chào HBG",seconds:5,codes:"SC04 / SC05"}]};
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(work, "userdata","scene-library.json"), "utf8")).rows, library);
+      const coded = {...guided, sceneGuide:undefined, scenePlan:[{name:"Hook",visuals:"Kiểm tra đường truyền ảnh",voice:"Xin chào HBG",seconds:5,codes:"SC04 / SC05"}]};
       await call("analyze", coded);
+      const ui = code => window.webContents.executeJavaScript(code, true);
+      const clickText = (selector, label) => ui(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(el=>el.textContent.includes(${JSON.stringify(label)})).click()`);
+      await clickText(".workflow button","Xuất video");
+      await waitFor("document.querySelector('.draft-options')");
+      await ui("document.querySelector('.draft-options').open=true");
+      assert.ok(await ui(`(() => {
+        const [a,b]=Array.from(document.querySelectorAll('.draft-options button'),el=>el.getBoundingClientRect());
+        return Math.max(b.left-a.right,b.top-a.bottom)>=10 && document.documentElement.scrollWidth<=innerWidth;
+      })()`),"CapCut draft actions must have space between them");
+      await clickText(".workflow button","Thiết lập");
+      await waitFor("document.querySelector('.manual-plan')");
+      await ui("document.querySelector('.manual-plan').open=true");
+      assert.ok(await ui(`(() => {
+        const button=document.querySelector('.manual-plan section > button');
+        return button.getBoundingClientRect().top-button.previousElementSibling.getBoundingClientRect().bottom>=10;
+      })()`),"Separate the add-segment button from its instructions");
+      console.log("PASS: manual plan and CapCut button spacing");
+      await clickText("nav button","Dự án của tôi");
+      await waitFor("document.querySelector('.project-card')");
+      assert.equal(await ui("document.querySelector('.page-heading h1').textContent"),"Dự án của tôi");
+      assert.ok(await ui("Math.abs(document.querySelector('.project-card').offsetWidth-document.querySelector('.project-card').offsetHeight)<=1"));
+      await clickText("nav button","Kho footage");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===3");
+      await ui("document.querySelector('.stock-grid button:not(:disabled)').click()");
+      await clickText(".stock-tools button","Thêm vào dự án");
+      await waitFor("document.querySelector('.upload-zone')");
+      assert.equal(await ui("!!document.querySelector('.reuse-rules')"),false);
+      const originalLocal=process.env.LOCALAPPDATA;
+      const originalPicker=dialog.showOpenDialog;
+      const selectedRoot=path.join(work,"selected-root");
+      fs.mkdirSync(selectedRoot);
+      fs.writeFileSync(path.join(selectedRoot,"root_meta_info.json"),'{"all_draft_store":[]}');
+      process.env.LOCALAPPDATA=path.join(work,"empty-local");
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selectedRoot]});
+      await clickText("button","Cài đặt ứng dụng");
+      await waitFor("document.querySelector('.modal .reuse-rules')");
+      await waitFor("document.querySelectorAll('.capcut-destination button').length===2");
+      assert.ok(await ui("document.querySelector('.capcut-destination').getBoundingClientRect().top-document.querySelector('.reuse-rules').getBoundingClientRect().bottom>=15"));
+      await clickText(".capcut-destination button","Chọn thư mục");
+      await waitFor("document.querySelector('.capcut-location')?.textContent.includes('selected-root')");
+      assert.equal(await call("capCutRoot"),selectedRoot);
+      const autoRoot=path.join(work,"auto-root");
+      fs.mkdirSync(autoRoot);
+      fs.writeFileSync(path.join(autoRoot,"root_meta_info.json"),'{"all_draft_store":[]}');
+      const cfg=path.join(process.env.LOCALAPPDATA,"CapCut","User Data","Config");
+      fs.mkdirSync(cfg,{recursive:true});
+      fs.writeFileSync(path.join(cfg,"globalSetting"),"currentCustomDraftPath="+autoRoot.replaceAll("\\","/"));
+      await clickText(".capcut-destination button","Tự tìm");
+      await waitFor("document.querySelector('.capcut-location')?.textContent.includes('auto-root')");
+      assert.equal(await call("capCutRoot"),autoRoot);
+      dialog.showOpenDialog=originalPicker;
+      if(originalLocal===undefined)delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA=originalLocal;
+      console.log("PASS: CapCut settings spacing, manual fallback and automatic rediscovery");
+      await ui("document.querySelector('.reuse-rules summary').click()");
+      await clickText(".modal button","Lưu cấu hình");
+      await waitFor("!document.querySelector('.modal')");
+      assert.equal((await call("settings")).reuse.reuseDays,30);
+      const oldPicker=dialog.showOpenDialog;
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[audio]});
+      const importedSound=await call("libraryAudio","music");
+      dialog.showOpenDialog=oldPicker;
+      assert.equal(importedSound.length,1);
+      await clickText("nav button","Thư viện âm thanh");
+      await waitFor("document.querySelectorAll('section audio').length===3");
+      await ui("document.querySelector('section audio').load()");
+      await ui("document.querySelector('section audio').play()");
+      await waitFor("document.querySelector('section audio').currentTime>0.03");
+      console.log("PASS: import and play library audio");
+      await clickText("nav button","Thư viện mã cảnh");
+      await waitFor("document.querySelector('.scene-code-card')");
+      await clickText(".scene-filters button","Tour");
+      await waitFor("document.querySelectorAll('.scene-code-card').length===20");
+      assert.ok(await ui(`[".scene-code-card",".scene-group-picker",".scene-code-header input",".scene-filters button",".scene-query input",".scene-search-bar button"].every(selector=>getComputedStyle(document.querySelector(selector)).borderRadius==="8px")`), "Consistent corner radius in scene library");
+      const searchCode=text=>ui('(()=>{const el=document.querySelector(".scene-query input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+JSON.stringify(text)+');el.dispatchEvent(new Event("input",{bubbles:true}));})()');
+      await searchCode("san bay");
+      await waitFor("document.querySelector('.scene-code-card').ariaLabel==='TR04'");
+      await clickText(".scene-search-bar button","Tìm bằng AI");
+      await waitFor("document.querySelector('.scene-filters').textContent.includes('AI gợi ý 1')");
+      await ui("document.querySelector('.scene-card-open').click()");
+      await waitFor("document.querySelector('#scene-title')?.textContent.includes('TR04')");
+      await ui("document.querySelector('.scene-modal-head button').click()");
+      await searchCode("");
+      await clickText(".scene-filters button","Tất cả");
+      await waitFor("document.querySelectorAll('.scene-code-card').length===32");
+      console.log("PASS: Tour filter, accent-free lookup, AI search and correct scene modal");
+      for (const [width,columns] of [[360,1],[820,2],[1300,3]]) {
+        const valid = await ui(`(() => {
+          const flow = document.querySelector('.scene-flow');
+          flow.style.width = '${width}px';
+          try {
+            const cards = [...flow.querySelectorAll('.scene-code-card')];
+            const boxes = cards.map(c=>c.getBoundingClientRect());
+            return new Set(boxes.map(b=>b.left)).size === ${columns} && cards.every((card,i)=>{
+              const icon = card.querySelector('.scene-group-picker svg');
+              const label = card.querySelector('.scene-group-label');
+              const range = document.createRange();
+              range.selectNodeContents(label);
+              const lines = [...range.getClientRects()];
+              const header=card.querySelector('.scene-code-header');
+              const code=header.querySelector('input').getBoundingClientRect();
+              const tag=label.getBoundingClientRect();
+              if (tag.top<=code.bottom || Math.abs(tag.width-header.getBoundingClientRect().width)>1) return false;
+              if (card.ariaLabel==="TR03" && lines.length!==1) return false;
+              if (!lines.every(line=>line.right<=icon.getBoundingClientRect().left && line.bottom<=label.getBoundingClientRect().bottom))return false;
+              const previous = boxes[i-1], box = boxes[i];
+              return (!i || (i % ${columns} === 0
+                ? box.top > previous.top && box.left === boxes[0].left
+                : box.top === previous.top && box.left > previous.left))
+                && getComputedStyle(icon).right === '12px'
+                && !card.querySelector('.scene-link')
+                && card.querySelector('.scene-code-header').scrollWidth <= card.clientWidth;
+            });
+          } finally { flow.style.removeProperty('width'); }
+        })()`);
+        assert.ok(valid, "Scene card order and dropdown spacing at width " + width);
+      }
+      await clickText(".scene-card-open","SC05");
+      await waitFor("document.querySelector('.scene-dialog[open] .gallery-open img')?.naturalWidth>0");
+      await ui("document.querySelector('.gallery-open').click()");
+      await waitFor("document.querySelector('.library-footage video')?.readyState>=2");
+      await ui("document.querySelector('.library-footage video').play()");
+      await waitFor("document.querySelector('.library-footage video')?.currentTime>0.1");
+      await clickText(".gallery-toolbar button","Bổ sung footage");
+      await clickText(".gallery-open",path.basename(image));
+      await clickText(".library-footage button","Gắn vào mã cảnh");
+      await clickText(".gallery-toolbar button","Bổ sung footage");
+      await clickText(".library-footage button","Duyệt file mới");
+      await waitFor("document.querySelector('.gallery-action') && !document.querySelector('.library-footage input')");
+      await clickText(".gallery-open",path.basename(video));
+      await waitFor("document.querySelector('.library-footage .scene-player video')?.readyState>=2");
+      await ui("document.querySelector('.library-footage .scene-player video').play()");
+      await waitFor("document.querySelector('.library-footage .scene-player video')?.currentTime>0.1");
+      await ui("document.querySelector('.scene-modal-head button').click()");
+      await waitFor("!document.querySelector('.scene-dialog')");
+      await clickText(".group-manager summary","Quản lý");
+      await ui(`{const el=document.querySelector('.group-manager input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Nhóm test');el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await clickText(".group-manager button","Thêm nhóm");
+      await clickText("fieldset button","Lưu thư viện");
+      await waitFor("!document.querySelector('fieldset > .missing-footage-actions button.primary')?.disabled && !document.querySelector('.scene-dialog[open]')");
+      const savedCatalog = await call("sceneCatalog");
+      assert.ok(savedCatalog.groups.includes("Nhóm test"));
+      assert.deepEqual(savedCatalog.rows.find(r=>r.code==="SC05").footage.map(a=>a.path),[image,video]);
+      console.log("PASS: square project card, group creation, library selection, native file import, saved catalog and real playback of both scene previews");
       const afterClassify = classifyCalls;
-      const built = await call("script", coded);
+      await ui("document.querySelector('.sidebar-projects button').click()");
+      await waitFor("document.querySelector('.brief-request')");
+      assert.ok(await ui("Array.from(document.querySelectorAll('.editor-content > fieldset > .card')).every(card=>Math.abs(card.offsetWidth-document.querySelector('.workflow').offsetWidth)<=1)"),"Setup cards span the workflow width");
+      await clickText(".brief-tools button","Word / Excel");
+      await waitFor("document.querySelector('.brief-excerpt option:nth-child(2)')");
+      await ui("{const s=document.querySelector('.brief-excerpt select');s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));}");
+      await clickText(".brief-excerpt button","Gắn vào dự án");
+      await waitFor("document.querySelector('.project-doc')");
+      assert.equal(await ui("document.querySelector('.project-doc p').textContent"),"Làm video Gala");
+      assert.ok(await ui("!document.querySelector('.plan-memory,.memory-columns,.memory-preview')"));
+      const rulesFile=path.join(app.getPath("userData"),"planning-skills","global","SKILL.md");
+      await call("discussPlan",coded,"Từ giờ luôn dùng giọng tự nhiên");
+      assert.ok(fs.readFileSync(rulesFile,"utf8").includes("Giọng kể tự nhiên."));
+      assert.equal(await ui("document.querySelector('.brief-request').value"),"");
+      assert.equal((await call("readBrief","https://docs.google.com/document/d/ExampleDoc13/edit")).pages[0].text,"Nội dung Docs");
+      assert.equal((await call("readBrief","https://docs.google.com/spreadsheets/d/ExampleSheet13/edit#gid=123")).pages[0].text,"TR01\tĐà Lạt cuối năm – đồi thông");
+      assert.equal((await call("readBrief","https://drive.google.com/file/d/ExampleFile13/view")).pages[1].name,"Kịch bản");
+      assert.equal(chatCalls,0);
+      console.log("PASS: local Excel picker and Google Docs, Sheets, Drive mock downloads without AI");
+      for(const [i,request] of ["Gala cuối năm","Sửa tên thành Hậu trường"].entries()){
+        await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(request)});el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+        await clickText(".brief-chat button","Gửi yêu cầu");
+        await waitFor("document.querySelectorAll('.brief-log p').length==="+(2*i+2));
+      }
+
+      const pendingChat={...coded,planChat:{turns:[{request:"Làm video Gala",reply:"Đã lập 1 phân đoạn."}],proposal:{ratio:"9:16",duration:5,rows:coded.scenePlan}}};
+      await assert.rejects(call("discussPlan",pendingChat,"https://docs.google.com/document/d/ExampleDoc13/edit"),/Chưa gọi AI/);
+      const last=(await call("load")).find(p=>p.planChat?.turns.length===2);
+      if(last)assert.deepEqual(await call("discussPlan",last,"Sửa tên thành Hậu trường"),last.planChat);
+      assert.equal(chatCalls,2);
+      await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,"Bạn thấy mở đầu thế nào?");el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await clickText(".brief-chat button","Gửi yêu cầu");
+      await waitFor("document.querySelector('.brief-log').textContent.includes('Mình thích mở bằng cảnh lên đèn.')");
+      assert.ok(await ui("document.querySelector('.brief-proposal').textContent.includes('Hậu trường')"));
+      console.log("PASS: conversational follow-up keeps the draft and uses both sides of history");
+      await clickText(".brief-proposal button","Dùng bản này");
+      await waitFor("document.querySelector('.beat-editor .scene-player button')");
+      assert.ok(await ui("document.querySelector('.beat-editor').textContent.includes('Hậu trường')"));
+      await waitFor("document.querySelector('.caption-field textarea')?.value==='Hello HBG'");
+      assert.equal(captionCalls,1);
+      console.log("PASS: automatic subtitle translation on script approval");
+      const fromStock=(await call("load")).find(p=>p.planChat?.turns.length===3);
+      const savedRules=fs.readFileSync(path.join(app.getPath("userData"),"planning-skills","projects",fromStock.id,"SKILL.md"),"utf8");
+      assert.ok(savedRules.includes("Gala cuối năm"));
+      assert.ok(!savedRules.includes("Không gửi nội dung này"));
+      assert.ok(!fs.readFileSync(rulesFile,"utf8").includes("Gala cuối năm"));
+      assert.equal(fromStock.briefDocuments[0].text,"Làm video Gala");
+      await ui("document.querySelector('.sidebar-projects button').click()");
+      await waitFor("document.querySelector('.brief-request') && !document.querySelector('.project-doc')");
+      assert.equal(await ui("document.querySelectorAll('.brief-log p').length"),0);
+      await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,"Từ giờ luôn dùng giọng trang trọng");el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await waitFor("!document.querySelector('.brief-actions button.primary').disabled");
+      await clickText(".brief-chat button","Gửi yêu cầu");
+      await waitFor("document.querySelector('.brief-request').value===''");
+      assert.ok(fs.readFileSync(rulesFile,"utf8").includes("Giọng kể trang trọng."));
+      assert.equal(chatCalls,3);
+      await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,"Dựng giống video Gala lần trước");el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      assert.ok(await ui("!document.querySelector('.memory-preview,.reference-picker')"));
+      assert.equal(chatCalls,3);
+      console.log("PASS: automatic global style and local prior-project selection without another AI call");
+      assert.equal(fromStock.assets.length,1);
+      assert.equal(fromStock.assets[0].path,video);
+      assert.equal(fromStock.beats[0].assetId,fromStock.assets[0].id);
+      assert.equal(classifyCalls,afterClassify);
+      console.log("PASS: chat, revisions, stock-only automatic selection without additional analysis");
+      const built = (await call("fillMissingScenes", await call("applyPlan", coded))).project;
       assert.equal(built.beats[0].assetId, guidedAsset.id);
       assert.deepEqual(built.beats[0].sceneCodes, ["SC04","SC05"]);
       const other = {...coded, id:randomUUID(), scenePlan:[{...coded.scenePlan[0],codes:"SC01"}]};
       await call("analyze",other);
       assert.equal(classifyCalls, afterClassify);
-      assert.match((await call("script",other)).beats[0].missingFootage.reason,/SC01/);
-      const planned = await call("script", analyzed);
+      assert.equal((await call("fillMissingScenes", await call("applyPlan",other))).remaining,1);
+      const phPlan=await call("applyPlan",{...other,id:randomUUID(),useFootagePlaceholders:true});
+      const imageFor=p=>p.assets.find(a=>a.placeholder&&a.id===p.beats[0].assetId);
+      assert.ok(phPlan.beats[0].placeholderFor && fs.existsSync(imageFor(phPlan).path));
+      const same=(await call("fillMissingScenes",phPlan)).project;
+      assert.equal(imageFor(same).id,imageFor(phPlan).id);
+      const restored=(await call("fillMissingScenes",{...same,assets:same.assets.filter(a=>!a.placeholder)})).project;
+      assert.ok(restored.beats[0].placeholderFor && fs.existsSync(imageFor(restored).path));
+      const wider=await call("preparePlaceholders",{...restored,ratio:"16:9"});
+      assert.equal(imageFor(wider).width,1280);
+      assert.equal(wider.assets.filter(a=>a.placeholder).length,1);
+      assert.equal(captionCalls,1);
+      console.log("PASS: global placeholders on plan, cache refill, missing asset and ratio change");
+      const partial=await call("translateCaptions",{...built,
+        beats:[{...built.beats[0],id:"first",voice:"Giữ nguyên",caption:"Manual"},built.beats[0]],
+        captionCues:[{startMs:0,endMs:1000,text:"Manual"},{startMs:1000,endMs:5000,text:""}]},[1]);
+      assert.deepEqual(partial.beats.map(b=>b.caption),["Manual","Hello HBG"]);
+      assert.deepEqual(partial.captionCues.map(c=>[c.text,c.startMs]),[["Manual",0],["Hello HBG",1000]]);
+      const planned=await call("translateCaptions",built,[0]);
+      assert.equal(planned.beats[0].caption,"Hello HBG");
+      console.log("PASS: translating one scene preserves manual captions and cue times");
       const withVoice = await call("voice", planned);
       const draftDir = path.join(work, "draft");
       fs.mkdirSync(draftDir);
       fs.writeFileSync(path.join(draftDir,"draft_content.json"), JSON.stringify({id:"offline-draft"}));
       fs.writeFileSync(path.join(draftDir,"draft_meta_info.json"), "{}");
+      const realLocal=process.env.LOCALAPPDATA;
+      try {
+        process.env.LOCALAPPDATA=path.join(work,"fake-local");
+        const capData=path.join(process.env.LOCALAPPDATA,"CapCut","User Data");
+        const moved=path.join(work,"custom-projects");
+        fs.mkdirSync(path.join(capData,"Config"),{recursive:true});
+        fs.mkdirSync(moved);
+        fs.writeFileSync(path.join(capData,"Config","globalSetting"),"currentCustomDraftPath="+moved.replaceAll("\\","/"));
+        fs.writeFileSync(path.join(moved,"root_meta_info.json"),'{"all_draft_store":[]}');
+        const split=(proj)=>({...proj,avoidRepeatedShots:false,transition:"zoom",soundEnabled:true,
+          beats:[{...proj.beats[0],durationMs:2100},{...proj.beats[0],id:"bridge-2",durationMs:proj.beats[0].durationMs-2100,sourceInMs:proj.beats[0].sourceInMs+2100,voice:"",caption:""}],
+          captionCues:[{startMs:0,endMs:2000,text:proj.beats[0].caption},{startMs:2100,endMs:3000,text:""}],voiceSignature:JSON.stringify([proj.beats[0].voice,""])});
+        const scored=split(withVoice);
+        const sound=await call("previewSound",scored);
+        assert.ok(fs.statSync(sound).size>1000);
+        const created=await call("exportCapCut",scored);
+        const scoredDraft=JSON.parse(fs.readFileSync(path.join(created,"draft_content.json"),"utf8"));
+        assert.ok(scoredDraft.tracks.some(t=>t.name==="Nhạc nền"));
+        const [transition]=scoredDraft.materials.transitions;
+        assert.equal(transition.duration,600000);
+        assert.ok(scoredDraft.tracks[0].segments[0].extra_material_refs.includes(transition.id));
+        assert.ok(scoredDraft.tracks[0].segments[0].common_keyframes.some(k=>k.property_type==="KFTypeScaleX"));
+        assert.ok(scoredDraft.materials.videos.every(m=>fs.existsSync(m.path)));
+        console.log("PASS: CapCut source transition and zoom keys");
+        assert.ok(scoredDraft.materials.audios.every(m=>fs.existsSync(m.path)));
+        console.log("PASS: soundtrack preview and CapCut audio media");
+        assert.equal(path.dirname(created),moved);
+        assert.ok(fs.existsSync(path.join(created,"draft_content.json")));
+        assert.equal(JSON.parse(fs.readFileSync(path.join(moved,"root_meta_info.json"),"utf8")).all_draft_store.length,1);
+        console.log("PASS: auto-detected custom CapCut library and created draft");
+      } finally {
+        if(realLocal===undefined)delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA=realLocal;
+      }
       await call("exportCapCut", withVoice, draftDir);
+      const stock = await call("footageStock");
+      assert.equal(stock.length,3);
+      assert.ok(stock.find(x=>x.asset.path===video).uses.some(u=>u.format==="CapCut" && u.projectId===withVoice.id));
+      const nextVideo = {...coded,id:randomUUID()};
+      const missingPlan = await call("applyPlan",nextVideo);
+      const blocked = await call("fillMissingScenes",missingPlan);
+      assert.equal(blocked.filled,0);
+      assert.ok(blocked.excluded>0);
+      assert.equal((await call("fillMissingScenes",{...missingPlan,genre:"Khác"})).filled,1);
+      assert.equal((await call("fillMissingScenes",{...missingPlan,reuseDays:0,reuseVideos:0})).filled,0);
+      const {model,geminiModel,voiceId,voiceModel,reuse}=await call("settings");
+      const previousSettings={model,geminiModel,voiceId,voiceModel,reuse,openaiKey:"",elevenKey:"",geminiKey:""};
+      await call("saveSettings",{...previousSettings,reuse:{...reuse,reuseDays:0,reuseVideos:0}});
+      assert.equal((await call("fillMissingScenes",missingPlan)).filled,1);
+      await call("saveSettings",previousSettings);
+      await assert.rejects(call("exportCapCut",{...withVoice,id:nextVideo.id},draftDir),/trùng footage/);
+      assert.equal(classifyCalls,afterClassify);
+      console.log("PASS: stock import, reuse filter, genre isolation and export guard");
       const draft = JSON.parse(fs.readFileSync(path.join(draftDir,"draft_content.json")));
       assert.ok(draft.tracks.some(t => t.name === "ElevenLabs voice" && t.segments.length));
       assert.ok(draft.tracks.some(t => t.name === "Footage" && t.segments.length));
@@ -449,12 +789,15 @@ app.on("browser-window-created", (_event, window) => {
         const withOutro = {
           ...project,
           duration: 6,
+          avoidRepeatedShots:false,transition:file===outro?"fade":"dissolve",
+          beats:[{...project.beats[0],durationMs:2100},{...project.beats[0],id:"b2",durationMs:2900,voice:"HBG",caption:"HBG"}],
+          captionCues:[{startMs:0,endMs:2000,text:project.beats[0].caption},{startMs:2100,endMs:3900,text:"HBG"}],voiceSignature:JSON.stringify([project.beats[0].voice,"HBG"]),
           outro: file,
           musicPath: undefined,
         };
         // Both test files are explicitly restored as selected project files.
         {
-          dialog.showOpenDialog = async () => ({
+          dialog.showOpenDialog = async (_parent, options) => ({
             canceled: false,
             filePaths: [file],
           });
@@ -466,6 +809,20 @@ app.on("browser-window-created", (_event, window) => {
           `window.studio.render(${JSON.stringify(withOutro)})`,
         );
         assert.equal(exported.outroDurationMs, 1000);
+        const bodyAudio=spawnSync(ffmpeg,["-v","error","-ss","0.3","-i",exported.output,"-t","0.5","-ar","8000","-ac","1","-f","s16le","pipe:1"],{windowsHide:true});
+        assert.equal(bodyAudio.status,0);
+        const pcm=bodyAudio.stdout;
+        function energyAt(hz){
+          let x=0,y=0;
+          for(let i=0;i<pcm.length/2;i++){
+            const a=2*Math.PI*hz*i/8000;
+            x+=pcm.readInt16LE(i*2)*Math.cos(a);
+            y+=pcm.readInt16LE(i*2)*Math.sin(a);
+          }
+          return Math.hypot(x,y)*2/pcm.length;
+        }
+        assert.ok(energyAt(73.42)>30 && energyAt(440)>100,"Expected music bass and voice in MP4");
+        console.log("PASS: MP4 contains music and narration");
         assert.equal(
           exported.beats.reduce((n, b) => n + b.durationMs, 0),
           5000,
@@ -560,25 +917,24 @@ app.on("browser-window-created", (_event, window) => {
       await window.webContents.executeJavaScript(
         `window.studio.saveSettings(${JSON.stringify({ openaiKey: "offline-test-only", elevenKey: "", voiceId: "offline-voice", voiceModel: "eleven_multilingual_v2", model: "offline-model" })})`,
       );
-      const expanded = await window.webContents.executeJavaScript(
-        `window.studio.voice(${JSON.stringify({ ...project, duration: 10 })})`,
-      );
-      assert.equal(expanded.voiceDurationMs, 9800);
-      assert.ok(expanded.beats[0].voice.length > 20);
-      const shortened = await window.webContents.executeJavaScript(
-        `window.studio.voice(${JSON.stringify({ ...expanded, duration: 5 })})`,
-      );
-      assert.equal(shortened.voiceDurationMs, 4800);
-      assert.equal(shortened.beats[0].voice, "Xin chào HBG");
-      assert.equal(rewriteRequests, 2);
+      await assert.rejects(call("voice",{...project,duration:10}), /Lời đọc chưa vừa thời lượng/);
+      await call("saveSettings",{openaiKey:"offline-test-only",elevenKey:"offline-test-only",voiceId:"offline-voice",voiceModel:"eleven_multilingual_v2",model:"offline-model"});
+      const longText="Xin chào HBG. Đây là lời đọc được cân theo thời lượng.";
+      const expanded = await call("voice",{...project,duration:10,beats:[{...project.beats[0],voice:longText,durationMs:10000}]});
+      assert.equal(expanded.voiceDurationMs,9800);
+      assert.equal(expanded.beats[0].voice,longText);
+      const shortened = await call("voice",project);
+      assert.equal(shortened.voiceDurationMs,4800);
+      assert.equal(rewriteRequests,0);
       const withoutMusic = await window.webContents.executeJavaScript(
         `window.studio.render(${JSON.stringify({ ...shortened, musicEnabled: false })})`,
       );
       assert.ok(fs.statSync(withoutMusic.output).size > 1000);
       console.log(
-        "PASS: automatic narration expansion/shortening, tempo/timestamp fit, voice-only mix, outro audio isolation",
+        "PASS: narration duration validation, tempo/timestamp fit, voice-only mix, outro audio isolation",
       );
       await call("deleteProject", project.id);
+      assert.ok((await call("footageStock")).find(r=>r.asset.path===image).uses.some(u=>u.projectId===project.id && u.format==="MP4"));
       assert.ok(!(await call("load")).some(p => p.id === project.id));
       await assert.rejects(call("save", project), /đã được xóa/);
       assert.ok((await call("load")).some(p => p.id === guided.id));
@@ -594,3 +950,7 @@ app.on("browser-window-created", (_event, window) => {
     }
   });
 });
+
+
+
+
