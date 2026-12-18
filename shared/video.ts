@@ -1,3 +1,5 @@
+import {recordingText,narrationGroups} from "./narration";
+import {projectShots,type Shot} from "./analyzer";
 import { timeline, voiceSignature, type Project, type Cue } from "./types";
 
 type Brand = Pick<Project, "logo" | "outro" | "outroDurationMs">;
@@ -129,8 +131,8 @@ export function validateTimeline(project: Project, requireVoice = false): void {
       const c = project.captionCues[i];
       const b = items[i];
       if (
-        c.startMs < b.timelineInMs ||
-        c.endMs > b.timelineOutMs ||
+        c.startMs < (project.independentCaptions ? (project.captionCues[i-1]?.endMs ?? 0) : b.timelineInMs) ||
+        c.endMs > (project.independentCaptions ? duration : b.timelineOutMs) ||
         c.endMs <= c.startMs ||
         c.text !== b.caption
       )
@@ -168,13 +170,11 @@ export function selectVoiceAlignment(
   );
 }
 export function alignBeats(project: Project, alignment: Alignment): Cue[] {
-  const text = project.beats.map((b) => b.voice.trim()).join(" ");
+  const text = recordingText(project);
   if (alignment.characters.join("") !== text)
     throw new Error(
       "Alignment khác văn bản đầu vào. Audio đã lưu trong cache; cần căn chỉnh bổ sung.",
     );
-  if (!project.beats.length || project.beats.some((b) => !b.voice.trim()))
-    throw new Error("Mỗi cảnh cần có lời đọc trước khi tạo voice.");
   if (
     alignment.characters.length !==
       alignment.character_start_times_seconds.length ||
@@ -182,28 +182,96 @@ export function alignBeats(project: Project, alignment: Alignment): Cue[] {
   )
     throw new Error("Alignment không đủ timestamp.");
   let cursor = 0;
-  return project.beats.map((b) => {
-    const start = cursor;
-    cursor += [...b.voice.trim()].length;
-    const startMs = Math.round(
-      alignment.character_start_times_seconds[start] * 1000,
-    );
-    const endMs = Math.round(
-      alignment.character_end_times_seconds[cursor - 1] * 1000,
-    );
+  return narrationGroups(project.beats).flatMap(group=>{
+    const first=cursor;
+    cursor+=[...group.voice.trim()].length;
+    const start=Math.round(alignment.character_start_times_seconds[first]*1000);
+    const end=Math.round(alignment.character_end_times_seconds[cursor-1]*1000);
     cursor++;
-    if (
-      !Number.isFinite(startMs) ||
-      !Number.isFinite(endMs) ||
-      startMs < 0 ||
-      endMs <= startMs
-    )
-      throw new Error("Alignment chứa timestamp không hợp lệ.");
-    return { startMs, endMs, text: b.caption };
+    const cuts=project.beats.slice(group.i,group.last+1);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end-start<cuts.length)
+      throw new Error("Mốc lời đọc không hợp lệ.");
+    const total=cuts.reduce((ms,b)=>ms+b.durationMs,0);
+    let elapsed=0,left=start;
+    return cuts.map((b,i)=>{
+      elapsed+=b.durationMs;
+      const right=i===cuts.length-1?end:Math.min(end-(cuts.length-i-1),Math.max(left+1,start+Math.round((end-start)*elapsed/total)));
+      const cue={startMs:left,endMs:right,text:b.caption};
+      left=right;
+      return cue;
+    });
   });
 }
 
 export function srtTime(ms: number): string {
   const n = Math.max(0, Math.round(ms));
   return `${String(Math.floor(n / 3600000)).padStart(2, "0")}:${String(Math.floor(n / 60000) % 60).padStart(2, "0")}:${String(Math.floor(n / 1000) % 60).padStart(2, "0")},${String(n % 1000).padStart(3, "0")}`;
+}
+
+
+// Voice and subtitles have their own tracks. Try moving the video cuts only
+// when that edit is valid for every shot, including other uses of its source.
+export function syncNarration(p:Project,checkSources:(candidate:Project)=>void,slots?:number[]){
+  const proposal={...p,independentCaptions:false,beats:p.beats.map(b=>({...b}))};
+  try{
+    if(slots)proposal.beats.forEach((b,i)=>{b.durationMs=slots[i];});
+    else fitVoiceTimeline(proposal);
+    validateTimeline(proposal,true);
+    checkSources(proposal);
+  }catch{
+    const original={...p,independentCaptions:true};
+    validateTimeline(original,true);
+    checkSources(original);
+    p.independentCaptions=true;
+    return;
+  }
+  p.beats=proposal.beats;
+  delete p.independentCaptions;
+}
+
+// Place cuts in the pauses of the original recording. Reserve enough source
+// for later shots before trimming earlier ones. Subtitles always follow audio.
+export function cutToRecording(p:Project,shots:Shot[],check:(q:Project)=>void){
+  const cues=p.captionCues, body=p.voiceDurationMs;
+  const n=p.beats.length;
+  if(!body || !cues || !n || cues.length!==n || body<100*n)
+    throw new Error("Thiếu mốc lời đọc hoặc bản thu quá ngắn để chia cảnh.");
+  const duration=(body+(p.outro?p.outroDurationMs||0:0))/1000;
+  if(duration>600)throw new Error("Bản thu và outro vượt giới hạn 10 phút.");
+  const local=projectShots(p.assets,shots);
+  const available=p.beats.map(b=>{
+    const a=p.assets.find(a=>a.id===b.assetId);
+    if(!a || a.kind==="image")return body;
+    const shot=local.find(s=>s.file===a.path && s.startMs<=b.sourceInMs && s.endMs>b.sourceInMs);
+    const next=p.avoidRepeatedShots===false?[]:p.beats.filter(x=>x.assetId===b.assetId&&x.sourceInMs>b.sourceInMs).map(x=>x.sourceInMs);
+    const limit=Math.min(a.durationMs,...next)-b.sourceInMs;
+    return Math.min(limit,shot?Math.max(b.durationMs,shot.endMs-b.sourceInMs):limit);
+  });
+  const suffix=[...available,0];
+  for(let i=n-1;i>=0;i--)suffix[i]+=suffix[i+1];
+  if(suffix[0]<body || available.some(ms=>ms<100))
+    throw new Error("Các đoạn hình đã chọn chưa đủ cho bản thu gốc. Bản thu đã được lưu.");
+  let start=0;
+  const beats=p.beats.map((b,i)=>{
+    const ideal=i===n-1?body:Math.round((cues[i].endMs+cues[i+1].startMs)/2);
+    const min=Math.max(start+100,body-suffix[i+1]);
+    const max=Math.min(start+available[i],body-100*(n-i-1));
+    const end=Math.max(min,Math.min(max,ideal));
+    const durationMs=end-start;
+    start=end;
+    return {...b,durationMs};
+  });
+  // The final alignment timestamp may exceed the measured MP3 by a few frames.
+  const captionCues=cues.map((c,i)=>i===n-1?{...c,endMs:Math.min(c.endMs,body)}:c);
+  const q={...p,duration,beats,captionCues,independentCaptions:true,output:undefined,outputNotice:undefined};
+  validateTimeline(q,true);
+  check(q);
+  const totals:number[]=[];
+  beats.forEach((b,i)=>{
+    if(!i || b.sectionStart || b.planSegment!==beats[i-1].planSegment)totals.push(0);
+    totals[totals.length-1]+=b.durationMs;
+  });
+  if(q.scenePlan?.length===totals.length)q.scenePlan=q.scenePlan.map((row,i)=>({...row,seconds:totals[i]/1000}));
+  q.flags=q.flags.filter(f=>!f.startsWith("Tự cân voice:")&&!f.startsWith("Căn lời tự động"));
+  Object.assign(p,q);
 }

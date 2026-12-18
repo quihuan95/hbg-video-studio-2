@@ -1,3 +1,5 @@
+import {writePost} from "./publication";
+import {publication} from "../shared/publication";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -6,7 +8,7 @@ import { capcutTimeline } from "./capcut-timeline";
 import { validateTimeline } from "../shared/video";
 import type { Project } from "../shared/types";
 
-export async function exportCapCut(p: Project, destination: string): Promise<string> {
+export async function exportCapCut(p: Project, destination: string, cover?:string): Promise<string> {
   if (!path.isAbsolute(destination.trim())) throw new Error("Hãy nhập đường dẫn tuyệt đối đến thư mục draft CapCut.");
   const target = path.resolve(destination.trim());
   for (const name of ["draft_content.json", "draft_meta_info.json"]) {
@@ -32,6 +34,8 @@ export async function exportCapCut(p: Project, destination: string): Promise<str
   let originalTimeline: string | undefined;
   try { originalTimeline=await fs.readFile(timelinePath,"utf8"); } catch(e) { if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e; }
   if(originalTimeline)await fs.writeFile(path.join(backup,"timeline_content.json"),originalTimeline);
+  const preview=await writePost(p,cover,target,"draft_cover");
+  if(preview)meta.draft_cover=preview.replace(/\\/g,"/");
   meta.tm_duration = draft.duration;
   meta.tm_draft_modified = Date.now() * 1000;
   try {
@@ -61,11 +65,11 @@ async function copyMedia(p: Project, target: string) {
   return {paths,sounds};
 }
 
-export async function createCapCut(p: Project, root: string): Promise<string> {
+export async function createCapCut(p: Project, root: string, cover?:string): Promise<string> {
   validateTimeline(p, !!p.voicePath);
   await fs.access(root);
   const id = randomUUID().toUpperCase();
-  const title = p.title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").slice(0, 72).trim() || "Video";
+  const title = publication(p).title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").slice(0, 72).trim() || "Video";
   const name = `HBG - ${title} - ${id.slice(0, 8)}`;
   const target = path.join(root, name);
   const timelineDir = path.join(target, "Timelines", id);
@@ -79,8 +83,9 @@ export async function createCapCut(p: Project, root: string): Promise<string> {
     await fs.mkdir(timelineDir, {recursive: true});
     const {paths,sounds} = await copyMedia(p, target);
     const draft = capcutTimeline({id, name, version: 360000, new_version: "193.0.0", platform: {os: "windows", app_id: 359289}}, p, paths,sounds);
+    const preview=await writePost(p,cover,target,"draft_cover");
     const meta = {draft_id: id, draft_name: name, draft_root_path: portable(root), draft_fold_path: portable(target),
-      draft_cover: "", draft_materials: [], draft_materials_copied_info: [], tm_duration: draft.duration,
+      draft_cover: portable(preview), draft_materials: [], draft_materials_copied_info: [], tm_duration: draft.duration,
       tm_draft_create: timestamp, tm_draft_modified: timestamp};
     await write(path.join(target, "draft_content.json"), draft);
     await write(path.join(target, "draft_meta_info.json"), meta);

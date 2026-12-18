@@ -1,3 +1,5 @@
+import {projectOnly} from "../shared/project-sources";
+import {fileLabels,labelKey,type StockLabel} from "../shared/stock-labels";
 import {defaultReuse,type ReusePolicy} from "../shared/types";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
@@ -21,6 +23,10 @@ export class FootageStock {
     this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS stock_sources (
         file TEXT PRIMARY KEY, hash TEXT NOT NULL, data TEXT NOT NULL, imported INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS stock_labels (
+        hash TEXT NOT NULL, labelKey TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(hash,labelKey));
+      CREATE TABLE IF NOT EXISTS stock_removed (file TEXT PRIMARY KEY REFERENCES stock_sources(file));
       CREATE TABLE IF NOT EXISTS stock_exports (
         id INTEGER PRIMARY KEY, projectId TEXT NOT NULL, title TEXT NOT NULL, genre TEXT NOT NULL,
         at INTEGER NOT NULL, format TEXT NOT NULL, output TEXT NOT NULL);
@@ -43,7 +49,19 @@ export class FootageStock {
       ON CONFLICT(file) DO `+(initial?"NOTHING":"UPDATE SET data=excluded.data,hash=excluded.hash"))
       .run(key(a.path),hash || digest(a) || key(a.path),JSON.stringify(data),Date.now());
   }
-  remember(a:Asset,hash?:string){this.put(a,hash);}
+  remember(a:Asset,hash?:string){
+    this.put(a,hash);
+    if(!a.placeholder && !a.error) this.db.prepare("DELETE FROM stock_removed WHERE file=?").run(key(a.path));
+  }
+  // Keep source identities for old projects, analysis and reuse history, even across bootstrap.
+  setRemoved(files:string[],removed:boolean){
+    this.transaction(()=>{
+      const change=this.db.prepare(removed
+        ? "INSERT OR IGNORE INTO stock_removed(file) SELECT file FROM stock_sources WHERE file=?"
+        : "DELETE FROM stock_removed WHERE file=?");
+      for(const file of new Set(files.map(key))) change.run(file);
+    });
+  }
   bootstrap(projects:Project[],library:SceneDefinition[]){
     this.transaction(()=>{
       const known=new Map<string,string>();
@@ -54,7 +72,7 @@ export class FootageStock {
         this.put({id:randomUUID(),path:file,name:path.basename(file),kind:/\.(jpg|jpeg|png)$/i.test(file)?"image":"video",
           durationMs:durationMs||0,width:width||0,height:height||0},hash,true);
       }
-      for(const p of projects) for(const a of p.assets){
+      for(const p of projects) for(const a of [...p.assets,...p.inactiveAssets??[]]){
         const file=key(a.path);
         this.put(a,digest(a)||known.get(file),true);
         // Restore thumbnails without replacing newer imports with stale project data.
@@ -66,14 +84,40 @@ export class FootageStock {
     });
   }
   private sources(){
-    return this.db.prepare("SELECT file,hash,data FROM stock_sources ORDER BY imported DESC").all() as unknown as Source[];
+    return this.db.prepare("SELECT file,hash,data FROM stock_sources WHERE file NOT IN (SELECT file FROM stock_removed) ORDER BY imported DESC").all() as unknown as Source[];
   }
   private history(){
     return this.db.prepare(`SELECT hash,projectId,title,genre,at,format,output,startMs,endMs,codes FROM stock_cuts
       JOIN stock_exports ON stock_exports.id=exportId ORDER BY at DESC,exportId DESC`).all()
       .map(r=>({...r,codes:JSON.parse(String(r.codes))})) as unknown as (FootageUse & {hash:string})[];
   }
-  list():StockItem[]{
+  editLabels(files:string[],add:StockLabel[],remove:StockLabel[]){
+    this.transaction(()=>{
+      const lookup=this.db.prepare("SELECT hash FROM stock_sources WHERE file=? AND file NOT IN (SELECT file FROM stock_removed)");
+      const hashes=new Set(files.map(file=>{
+        const row=lookup.get(key(file));
+        if(!row)throw new Error("File không còn trong kho. Hãy mở lại kho footage.");
+        return String(row.hash);
+      }));
+      const write=this.db.prepare("INSERT OR REPLACE INTO stock_labels(hash,labelKey,kind,value,hidden) VALUES(?,?,?,?,?)");
+      for(const hash of hashes){
+        for(const label of remove)write.run(hash,labelKey(label),label.kind,label.value,1);
+        for(const label of add)write.run(hash,labelKey(label),label.kind,label.value,0);
+      }
+    });
+  }
+  private savedLabels(){
+    const saved=new Map<string,{label:StockLabel;hidden:boolean}[]>();
+    for(const row of this.db.prepare("SELECT hash,kind,value,hidden FROM stock_labels").all()){
+      const hash=String(row.hash);
+      if(!saved.has(hash))saved.set(hash,[]);
+      saved.get(hash)!.push({label:{kind:row.kind as StockLabel["kind"],value:String(row.value)},hidden:!!row.hidden});
+    }
+    return saved;
+  }
+  list(library:SceneDefinition[]=[]):StockItem[]{
+    const saved=this.savedLabels();
+    const groups=new Map(library.map(r=>[r.code,r.group]));
     const uses=new Map<string,FootageUse[]>();
     for(const u of this.history()){
       if(!uses.has(u.hash))uses.set(u.hash,[]);
@@ -94,20 +138,23 @@ export class FootageStock {
     return this.sources().map(r=>{
       const asset:Asset=JSON.parse(r.data),info=index.get(r.hash);
       asset.thumbnail ||= info?.thumb;
-      return {asset,uses:uses.get(r.hash)??[],tags:[...(info?.tags??[])],analyzed:info?.ranges.size??0};
+      const tags=[...(info?.tags??[])];
+      const labels=fileLabels(asset,tags,groups,saved.get(r.hash)??[]);
+      return {asset,labels,uses:uses.get(r.hash)??[],tags,analyzed:info?.ranges.size??0};
     });
   }
   private identities(p:Project){
-    const hashes=new Map(this.sources().map(r=>[r.file,r.hash]));
-    for(const a of p.assets) if(!a.placeholder && digest(a)) hashes.set(key(a.path),digest(a)!);
+    const hashes=new Map(this.db.prepare("SELECT file,hash FROM stock_sources").all().map(r=>[String(r.file),String(r.hash)]));
+    for(const a of [...p.assets,...p.inactiveAssets??[]]) if(!a.placeholder && digest(a)) hashes.set(key(a.path),digest(a)!);
     return (file:string)=>hashes.get(key(file))||key(file);
   }
-  async fill(p:Project,shots:Shot[],signal?:AbortSignal){
+  async fill(p:Project,shots:Shot[],signal?:AbortSignal,beatId?:string){
     const identity=this.identities(p);
     const checkUse=this.checker(p);
     const excluded=new Set<string>();
     const preferred=new Set(p.assets.map(a=>key(a.path)));
     const hashes=new Set(shots.filter(usableForScript).map(s=>s.hash));
+    const saved=this.savedLabels();
     const choices=new Map<string,Asset[]>();
     function offer(hash:string,a:Asset){
       if(!hashes.has(hash)||a.error||a.placeholder)return;
@@ -115,7 +162,9 @@ export class FootageStock {
       choices.get(hash)!.push(a);
     }
     for(const a of p.assets)offer(identity(a.path),a);
-    for(const r of this.sources()){
+    const disabled=new Set((p.inactiveAssets??[]).map(a=>identity(a.path)));
+    if(!projectOnly(p)) for(const r of this.sources()){
+      if(disabled.has(r.hash))continue;
       if(hashes.has(r.hash) && !preferred.has(r.file))offer(r.hash,{...JSON.parse(r.data),id:randomUUID()});
     }
     // Only probe files selected for actual cuts. If a source is offline, retry with
@@ -131,12 +180,14 @@ export class FootageStock {
         const asset=choices.get(s.hash)?.[0];
         return asset?[{...s,file:asset.path}]:[];
       });
+      const labels=new Map(candidates.map(a=>[a.path,fileLabels(a,[],new Map(),saved.get(identity(a.path))??[]).map(l=>l.value)]));
       const result=fillMissingScenes(trial,mapped,(file,start,duration)=>{
         if(!checkUse(file,start,duration))return false;
         excluded.add(file+"@"+start);
         return true;
-      },new Set(p.assets.map(a=>a.id)));
-      const chosen=new Set(trial.beats.filter((b,i)=>b.assetId!==p.beats[i].assetId || p.beats[i].missingFootage || p.beats[i].placeholderFor)
+      },new Set(p.assets.map(a=>a.id)),labels,beatId);
+      const previous=new Map(p.beats.map(b=>[b.id,b]));
+      const chosen=new Set(trial.beats.filter(b=>b.assetId!==previous.get(b.id)?.assetId || previous.get(b.id)?.missingFootage || previous.get(b.id)?.placeholderFor)
         .filter(b=>!b.missingFootage&&!b.placeholderFor).map(b=>b.assetId));
       let retry=false;
       await Promise.all([...choices.values()].map(async list=>{

@@ -1,10 +1,11 @@
+import {narrationCues} from "../shared/narration";
 import type { Project } from "../shared/types";
 import { timeline } from "../shared/types";
 import { validateTimeline } from "../shared/video";
 export function createJsx(p: Project): string {
   validateTimeline(p, true);
   const [width,height] = p.ratio === "9:16" ? [1080,1920] : p.ratio === "1:1" ? [1080,1080] : [1920,1080];
-  const data = { ...p, width, height, timeline: timeline(p) };
+  const data = { ...p, captionCues:narrationCues(p), width, height, timeline: timeline(p) };
   return `// HBG: original media + ElevenLabs alignment. Does not render or generate voice.
 (function () {
 var p = ${JSON.stringify(data).replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029")};

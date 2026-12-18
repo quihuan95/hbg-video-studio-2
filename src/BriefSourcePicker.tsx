@@ -2,7 +2,8 @@ import React,{useEffect,useState} from "react";
 import {Link2,Paperclip,X} from "lucide-react";
 import type {BriefSource,BriefDocument} from "../shared/types";
 
-export function BriefSourcePicker({documents,append,link,setLink}:{
+export function BriefSourcePicker({documents,append,link,setLink,children}:{
+  children?:React.ReactNode;
   documents:BriefDocument[];append:(doc:BriefDocument)=>void;link:string;setLink:(text:string)=>void;
 }){
   const [show,setShow]=useState(false);
@@ -44,6 +45,7 @@ export function BriefSourcePicker({documents,append,link,setLink}:{
     <div className="brief-tools">
       <button type="button" className="secondary" disabled={busy} onClick={()=>load()}><Paperclip size={16}/>Word / Excel</button>
       <button type="button" className="secondary" onClick={()=>{setShow(!show&&!link);if(link)setLink("");}}><Link2 size={16}/>Google Drive / Sheets / Docs</button>
+      {children}
       {busy && <small role="status">Đang đọc tài liệu hoặc chờ kết nối…</small>}
     </div>
     {(show||link) && <div className="brief-google">
@@ -73,7 +75,7 @@ export function BriefSourcePicker({documents,append,link,setLink}:{
           <small>{issue||"Chỉ lưu phần chọn trong dự án này. Chưa gửi AI."}</small>
           <button type="button" className="secondary" disabled={busy||!excerpt||!!issue}
             onClick={()=>{append({name:[source.name,source.pages[index].name].join(" · ").slice(0,512),text:excerpt,enabled:true});setSource(undefined);setLink("");setShow(false);setPick("");setText("");}}>
-            {pick?"Thêm phần đã chọn":excerpt.includes("\t") && /timeline/i.test(excerpt) && /phân đoạn/i.test(excerpt)?"Gắn vào dự án và đọc kịch bản":"Gắn vào dự án"} ({excerpt.length.toLocaleString("vi-VN")} ký tự)
+            {pick?"Thêm phần đã chọn":excerpt.includes("\t") && /time\s*(?:line|code)/i.test(excerpt) && /phân đoạn/i.test(excerpt)?"Gắn vào dự án và đọc kịch bản":"Gắn vào dự án"} ({excerpt.length.toLocaleString("vi-VN")} ký tự)
           </button>
         </div>
       </>}

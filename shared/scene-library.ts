@@ -65,8 +65,16 @@ export function libraryGuide(rows: SceneDefinition[]) {
   return rows.map(r => r.code + ": " + JSON.stringify({nhóm:r.group, tìm:r.include, loại_trừ:r.exclude})).join("\n");
 }
 
+// Some older AI plans appended the sheet's subtitle column to the title.
+export function titleOnly(value:string){
+  const marker=/(?:^|[\s|•])(?:\*\*)?(?:(?:en|eng|english)[ _-]*sub(?:titles?|s)?|sub(?:titles?|s)?[ _-]*(?:en|eng|english)|phụ đề tiếng anh)(?:\*\*)?[ \t]*(?:[:：]|\r?\n|$)/iu;
+  const start=value.search(marker);
+  return (start<0?value:value.slice(0,start).replace(/[\s|•–—-]+$/u,"")).trim();
+}
+
 export const planRowSchema = z.object({
-  onScreen:z.string().max(2000).optional(), name:z.string().max(200), visuals:z.string().max(2000), voice:z.string().max(4000),
+  caption:z.string().max(4000).optional(), byDescription:z.boolean().optional(),
+  onScreen:z.string().max(2000).transform(titleOnly).optional(), name:z.string().max(200), visuals:z.string().max(2000), voice:z.string().max(4000),
   codes:z.string().max(500), seconds:z.number().finite().min(0).max(600),
 });
 export type PlanRow = z.infer<typeof planRowSchema>;
@@ -74,7 +82,7 @@ export type PlanRow = z.infer<typeof planRowSchema>;
 // Arrows are successive shots. Slashes and “hoặc” denote alternatives for one shot.
 export function planSlots(rows: PlanRow[], library: SceneDefinition[]) {
   const known = new Set(library.map(r => r.code));
-  return rows.flatMap((row, index) => row.codes.trim().toUpperCase().split(/\s*(?:→|->)\s*/).map(step => {
+  return rows.flatMap((row, index) => row.byDescription && !row.codes.trim() ? [{row:index,codes:[] as string[]}] : row.codes.trim().toUpperCase().split(/\s*(?:→|->)\s*/).map(step => {
     const codes = step.split(/\s*(?:\/|\bHOẶC\b)\s*/u).map(x => x.trim());
     for (const code of codes) if (!known.has(code)) throw new Error("Phân đoạn " + (index + 1) + ": " + (code ? "mã chưa có trong thư viện: " + code : "thiếu mã cảnh."));
     return {row:index, codes};

@@ -1,3 +1,4 @@
+import {titleOnly} from "./scene-library";
 import { timeline, type Project } from "./types";
 
 export function sections(p: Project) {
@@ -38,7 +39,7 @@ export function onScreenCues(p: Project) {
   let row = -1;
   for (const [i, beat] of timeline(p).entries()) {
     if (!i || beat.sectionStart || beat.planSegment !== p.beats[i-1].planSegment) row++;
-    const text = wrapSceneTitle(plan[row]?.onScreen?.trim() || "");
+    const text = wrapSceneTitle(titleOnly(plan[row]?.onScreen || ""));
     if (!text || beat.planSegment !== (plan[row].name || "Phân đoạn " + (row+1))) continue;
     const last = cues[cues.length - 1];
     if (last && last.text === text && last.endMs === beat.timelineInMs) last.endMs = beat.timelineOutMs;

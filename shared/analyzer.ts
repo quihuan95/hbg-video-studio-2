@@ -36,6 +36,7 @@ export interface Shot {
   confirmedContext?: string; verified?: boolean; pass: number;
 }
 export interface AnalyzerSnapshot {
+  summary?:string;
   shots: Shot[]; files: { hash: string; file: string; durationMs: number; width: number; height: number; fps: number; status: string }[];
   calls: number; frames: number; inputTokens: number; outputTokens: number; costUsd: number;
 }
@@ -52,4 +53,23 @@ export function rankShots(shots: Shot[], query: string, durationMs: number, cont
       const matches = [...new Set(words)].filter(w => w.length > 2 && text.includes(w));
       return { shot: s, score: matches.length * 3 + (s.semantic!.quality === "good" ? 2 : 0) - (used.includes(s.id) ? 4 : 0), reason: matches.join(", ") };
     }).filter(x => x.reason).sort((a, b) => b.score - a.score);
+}
+
+export function projectShots(assets:import("./types").Asset[],shots:Shot[]){
+  const files=assets.filter(a=>!a.error&&!a.placeholder);
+  const hashes=new Map<string,string>(),paths=new Map<string,string>();
+  for(const asset of files){
+    const hash=asset.thumbnail?.match(/(?:^|[\\/])([a-f0-9]{64})\.jpg$/i)?.[1];
+    if(hash)hashes.set(hash,asset.path);
+    else paths.set(asset.path.toLowerCase(),asset.path);
+  }
+  return shots.flatMap(s=>{
+    const file=hashes.get(s.hash)||paths.get(s.file.toLowerCase());
+    return file?[file===s.file?s:{...s,file}]:[];
+  });
+}
+export function analysisCounts(assets:import("./types").Asset[],shots:Shot[]){
+  const complete=projectShots(assets,shots).filter(s=>s.status==="complete"&&s.semantic);
+  return {files:assets.filter(a=>!a.error&&!a.placeholder).length, analyzedFiles:new Set(complete.map(s=>s.file)).size,
+    complete:complete.length, usable:complete.filter(usableForScript).length};
 }

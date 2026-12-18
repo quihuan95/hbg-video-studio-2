@@ -1,0 +1,46 @@
+import React,{useEffect,useState} from "react";
+import type {StudioApi,UpdateState} from "../shared/types";
+import {Download,FolderOpen,RefreshCw} from "lucide-react";
+
+let initialCheck:Promise<UpdateState>|undefined;
+export function AppUpdates({startup=false}:{startup?:boolean}){
+  const [hidden,setHidden]=useState(false);
+  const [state,setState]=useState<UpdateState>();
+  const [pending,setPending]=useState("");
+  const [error,setError]=useState("");
+  async function run(action:Parameters<StudioApi["updateApp"]>[0]){
+    if(!window.studio?.updateApp)return;
+    if(action==="install"&&!window.confirm("Cập nhật lên "+state?.available+"? Hãy lưu dự án và cài đặt trước. Bản cài đặt sẽ đóng ứng dụng sau khi xác minh file."))return;
+    setError("");setPending(action);
+    try{
+      const result=await window.studio.updateApp(action,state?.available);
+      setState(result);
+      if(action==="clear")setState(await window.studio.updateApp("check"));
+    }catch(e){setError((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /,""));}
+    finally{setPending("");}
+  }
+  useEffect(()=>{
+    if(!startup){void run("status");return;}
+    if(!window.studio?.updateApp)return;
+    let active=true;
+    initialCheck??=window.studio.updateApp("check");
+    initialCheck.then(result=>{if(active&&result.available)setState(result);}).catch(()=>{ /* Offline startup is allowed. */ });
+    return ()=>{active=false;};
+  },[]);
+  if(startup&&(hidden||!state))return null;
+  if(!state&&!error)return null;
+  return <section className="config-transfer">
+    <strong>{startup&&state?.available?"Đã có HBG Shorts Studio "+state.available:"Cập nhật ứng dụng · "+state?.current} {state?.kind==="Portable"?" · Portable":""}</strong>
+    <p className="muted">{state?.folder?"Nguồn cập nhật · "+state.folder:"GitHub Releases · Tự kiểm tra khi mở ứng dụng. Chỉ tải khi bạn đồng ý."}</p>
+    <div className="brief-tools">
+      {!startup&&<>
+        <button type="button" disabled={!!pending} className="secondary" onClick={()=>run("check")}><RefreshCw size={16}/>Kiểm tra cập nhật</button>
+        <button type="button" disabled={!!pending} className="secondary" onClick={()=>run("choose")}><FolderOpen size={16}/>{state?.folder?"Đổi thư mục":"Chọn thư mục NAS"}</button>
+        {state?.folder&&<button type="button" disabled={!!pending} className="secondary" onClick={()=>run("clear")}>Dùng GitHub Releases</button>}
+      </>}
+      {startup&&<button type="button" disabled={!!pending} className="secondary" onClick={()=>setHidden(true)}>Để sau</button>}
+      {!pending&&!error&&state?.available&&<button type="button" className="primary" onClick={()=>run("install")}><Download size={16}/>{state.kind==="Portable"?"Tải bản Portable":"Tải và cài"} {state.available} · {Math.ceil(state.size!/1048576)} MB</button>}
+    </div>
+    {error?<p role="alert">{error}</p>:<p role="status">{pending?(pending==="install"?"Đang tải và xác minh…":"Đang kiểm tra…"):state?.notice}</p>}
+  </section>;
+}

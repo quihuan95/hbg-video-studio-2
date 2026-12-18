@@ -1,6 +1,6 @@
 {
   "name": "hbg-shorts-studio",
-  "version": "0.1.1",
+  "version": "0.1.7",
   "private": true,
   "author": "The HBG Official",
   "description": "The HBG desktop video planning studio",
@@ -10,9 +10,10 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "tsc --noEmit && vite build && npm run build:electron",
     "start": "node scripts/run-electron.cjs --production",
-    "package": "npm run build && electron-builder --win portable",
+    "package": "npm run build && npm run bundle:analyzer && electron-builder --win nsis portable --x64 --publish never && node scripts/sign-update.cjs",
     "test": "tsc -p tsconfig.test.json && node --test .local/test-build/tests/*.test.js",
-    "test:smoke": "npm run build && node scripts/smoke.cjs"
+    "test:smoke": "npm run build && node scripts/smoke.cjs",
+    "bundle:analyzer": "python -m PyInstaller --noconfirm --onedir --console --noupx --name hbg-analyzer --distpath .local/bundle --workpath .local/py-work --specpath .local --exclude-module matplotlib --exclude-module scipy --exclude-module torch --exclude-module pandas --exclude-module tkinter --exclude-module IPython --exclude-module pytest --exclude-module numba --exclude-module av --exclude-module PyQt5 --copy-metadata scenedetect scripts/analyze-scenes.py"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -62,8 +63,29 @@
       "node_modules/@ffprobe-installer/**/*"
     ],
     "win": {
-      "target": "portable",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "signAndEditExecutable": false
-    }
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "HBG-Studio-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "HBG-Studio-Portable-${version}.exe"
+    },
+    "extraResources": [
+      {
+        "from": ".local/bundle/hbg-analyzer",
+        "to": "analyzer"
+      },
+      {
+        "from": ".local/brand",
+        "to": "brand"
+      }
+    ]
   }
 }

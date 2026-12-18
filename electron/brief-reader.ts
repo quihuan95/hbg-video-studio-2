@@ -45,7 +45,8 @@ export function parseGoogleLink(link:string){
 }
 
 const needAccess="Không đọc được link. Kiểm tra quyền xem, kết nối Google hoặc tải file xuống rồi chọn từ máy.";
-async function download(url:string,headers:Record<string,string>={}){
+async function download(url:string,headers:Record<string,string>={},maxBytes=limit){
+  const oversize=maxBytes===limit?tooBig:"Cấu hình vượt 1 MB.";
   const signal=AbortSignal.timeout(25000);
   for(let hop=0;hop<5;hop++){
     const response=await fetch(url,{redirect:"manual",signal,headers});
@@ -61,7 +62,7 @@ async function download(url:string,headers:Record<string,string>={}){
     if(!response.ok || !response.body || /text\/html/i.test(response.headers.get("content-type")||"")){
       await response.body?.cancel();throw new Error(needAccess);
     }
-    if(Number(response.headers.get("content-length"))>limit){await response.body.cancel();throw new Error(tooBig);}
+    if(Number(response.headers.get("content-length"))>maxBytes){await response.body.cancel();throw new Error(oversize);}
     const chunks:Buffer[]=[];
     let total=0;
     const reader=response.body.getReader();
@@ -69,7 +70,7 @@ async function download(url:string,headers:Record<string,string>={}){
       const part=await reader.read();
       if(part.done)break;
       total+=part.value.length;
-      if(total>limit){await reader.cancel();throw new Error(tooBig);}
+      if(total>maxBytes){await reader.cancel();throw new Error(oversize);}
       chunks.push(Buffer.from(part.value));
     }
     const data=Buffer.concat(chunks);
@@ -117,9 +118,32 @@ export async function googleDocument(link:string,token?:string):Promise<BriefSou
   if([docMime,sheetMime].includes(meta.mimeType)){
     const doc=meta.mimeType===docMime;
     const mime=doc?"text/plain":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    return {...await extractBrief(await download(base+"/"+id+"/export?mimeType="+encodeURIComponent(mime),headers),doc?"txt":"xlsx"),name:meta.name};
+    const result=await extractBrief(await download(base+"/"+id+"/export?mimeType="+encodeURIComponent(mime),headers),doc?"txt":"xlsx");
+    if(!doc && gid && result.pages.length>1){
+      // Drive exports the entire workbook. Match the selected tab by title, not index.
+      const info=await get("https://sheets.googleapis.com/v4/spreadsheets/"+id+"?fields=sheets(properties(sheetId,title))").catch(()=>null);
+      const title=info?.sheets?.find((s:{properties:{sheetId:number}})=>String(s.properties.sheetId)===gid)?.properties.title;
+      const index=result.pages.findIndex(page=>page.name===title);
+      if(index>0)result.pages.unshift(...result.pages.splice(index,1));
+    }
+    return {...result,name:meta.name};
   }
   const extension=path.extname(meta.name).slice(1).toLowerCase();
   if(!/^(docx?|xlsx?|csv|txt)$/.test(extension))throw new Error(unsupported);
   return {...await extractBrief(await download(base+"/"+id+"?alt=media&supportsAllDrives=true",headers),extension),name:meta.name};
+}
+
+export async function googleConfig(link:string,token?:string){
+  const {kind,id,key}=parseGoogleLink(link);
+  if(kind!=="document" && kind!=="file")throw new Error("Chọn Google Docs hoặc một file JSON trên Google Drive.");
+  const resource=key?"&resourcekey="+key:"";
+  const headers:Record<string,string>={};
+  let url=kind==="document"?"https://docs.google.com/document/d/"+id+"/export?format=txt"+resource
+    :"https://drive.usercontent.google.com/download?id="+id+"&export=download"+resource;
+  if(token){
+    headers.Authorization="Bearer "+token;
+    if(key)headers["X-Goog-Drive-Resource-Keys"]=id+"/"+key;
+    url=base+"/"+id+(kind==="document"?"/export?mimeType=text%2Fplain":"?alt=media&supportsAllDrives=true");
+  }
+  return (await download(url,headers,1024*1024)).toString("utf8");
 }

@@ -34,13 +34,15 @@ export interface FootageUse {
   startMs:number; endMs:number; codes:string[];
 }
 export interface StockItem {
-  asset:Asset; uses:FootageUse[]; tags:string[]; analyzed:number;
+  labels:import("./stock-labels").DisplayLabel[]; asset:Asset; uses:FootageUse[]; tags:string[]; analyzed:number;
 }
 export interface BriefDocument {name:string;text:string;enabled:boolean}
+export type PlanPick = {assetId:string;shotId:string;startMs:number};
 export interface PlanChat {
+  footageMode?:boolean;
   memoryKey?:string;
   turns:{request:string;reply:string}[];
-  proposal?:{duration:number;ratio:Project["ratio"];rows:import("./scene-library").PlanRow[]};
+  proposal?:{picks?:(PlanPick|null)[];duration:number;ratio:Project["ratio"];rows:import("./scene-library").PlanRow[]};
 }
 export interface Project {
   planChat?:PlanChat;
@@ -62,6 +64,8 @@ export interface Project {
   version: 1;
   id: string;
   title: string;
+  postTitle?:string;
+  postDescription?:string;
   category?: Category;
   objective?: string;
   audience?: string;
@@ -70,6 +74,9 @@ export interface Project {
   cta?: string;
   hotline: string;
   assets: Asset[];
+  inactiveAssets?: Asset[];
+  projectSourcesOnly?: boolean;
+  allowStockFallback?: boolean;
   beats: Beat[];
   flags: string[];
   brandApplied?: boolean;
@@ -89,6 +96,7 @@ export interface Project {
   voicePath?: string;
   voiceSignature?: string;
   voiceDurationMs?: number;
+  independentCaptions?: boolean;
   captionCues?: Cue[];
   updatedAt: string;
 }
@@ -116,6 +124,7 @@ export interface Settings {
   voiceModel: string;
 }
 export interface SettingsStatus {
+  cloudSource?:string; syncedAt?:string;
   reuse?:ReusePolicy;
   geminiConfigured: boolean;
   geminiModel: string;
@@ -136,19 +145,24 @@ export type BriefSource = {
   pages:{name:string;text:string}[];
   files?:{name:string;url:string}[];
 };
+export interface UpdateState {current:string;folder:string;kind:"Setup"|"Portable";available?:string;size?:number;notice?:string}
 export interface StudioApi {
+  updateApp(action:"status"|"choose"|"check"|"install"|"clear",version?:string):Promise<UpdateState>;
   readBrief(link?:string):Promise<BriefSource|undefined>;
   googleBrief(action:"connect"|"disconnect"|"status"):Promise<boolean>;
+  editStockLabels(files:string[],add:import("./stock-labels").StockLabel[],remove:import("./stock-labels").StockLabel[]):Promise<void>;
+  setStockRemoved(files:string[],removed:boolean):Promise<void>;
   footageStock():Promise<StockItem[]>;
   searchSceneCodes(query:string,rows:import("./scene-library").SceneDefinition[]):Promise<string[]>;
   sceneLibrary(): Promise<import("./scene-library").SceneDefinition[]>;
   sceneCatalog(): Promise<import("./scene-library").SceneCatalog>;
   saveSceneLibrary(rows: import("./scene-library").SceneDefinition[], groups?: string[]): Promise<import("./scene-library").SceneDefinition[]>;
+  analysisCounts(project:Project):Promise<ReturnType<typeof import("./analyzer").analysisCounts>>;
   analyzerSnapshot(guide?: string, tour?: boolean|"all"): Promise<import("./analyzer").AnalyzerSnapshot>;
   scenePreview(request: { file:string; startMs:number; durationMs:number; ratio?:Project["ratio"]; fill?:Project["backgroundFill"] }): Promise<{file:string; durationMs:number}>;
   shotPreview(id: string): Promise<string>;
-  fillMissingScenes(project: Project): Promise<{project:Project; filled:number; excluded?:number; unavailable?:number; added?:number; remaining:number; missing:number[]}>;
-  reviewSceneShot(project: Project, beatId: string, shotId: string): Promise<{matches: boolean; reason: string}>;
+  fillMissingScenes(project: Project,beatId?:string): Promise<{project:Project; filled:number; excluded?:number; unavailable?:number; added?:number; remaining:number; missing:number[]}>;
+  reviewSceneShot(project: Project, beatId: string, shotId: string,online?:boolean): Promise<{matches: boolean; reason: string}>;
   analyzeSceneFile(project: Project, assetId: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerRun(project: Project, options: import("./analyzer").AnalyzerOptions, shotId?: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerControl(action: "pause" | "resume" | "cancel"): Promise<void>;
@@ -157,10 +171,13 @@ export interface StudioApi {
   load(): Promise<Project[]>;
   deleteProject(id: string): Promise<void>;
   save(project: Project): Promise<void>;
+  scanFootagePaths(paths:string[]):Promise<import("./footage-paths").PathScan>;
+  importScanned(id:string,files:string[]):Promise<Asset[]>;
   importFootage(singleFile?: boolean): Promise<Asset[]>;
   selectFile(kind: "logo" | "outro"): Promise<string | undefined>;
   brandDefaults(): Promise<Pick<Project, "logo" | "outro" | "outroDurationMs">>;
   libraryAudio(kind?: "music"|"sfx"):Promise<import("./mix").AudioItem[]>;
+  previewCover(p:Project):Promise<string>;
   previewSound(p: Project): Promise<string>;
   outroInfo(file: string): Promise<number>;
   settings(): Promise<SettingsStatus>;
@@ -168,6 +185,7 @@ export interface StudioApi {
   savedElevenLabsKey(): Promise<string>;
   saveSettings(settings: Settings): Promise<SettingsStatus>;
   exportSettings(settings: Settings, includeKeys: boolean): Promise<string | undefined>;
+  syncSettings(link:string):Promise<SettingsStatus>;
   importSettings(): Promise<SettingsStatus | undefined>;
   analyze(project: Project): Promise<Project>;
   discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat>;

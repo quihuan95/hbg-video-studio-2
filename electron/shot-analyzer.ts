@@ -13,11 +13,17 @@ function analysisScope(guide: string) {
   return guide.trim() ? PIPELINE + "-" + createHash("sha256").update(guide.trim()).digest("hex") : PIPELINE;
 }
 
+// The physical interval is keyed by the video digest and detector index.
+// A change of prompt or scene catalogue must not trigger another paid read.
+function interval(id:string){return id.split(":")[0]+":"+id.slice(id.lastIndexOf(":")+1);}
+
 export class ShotAnalyzer {
+  private get executable(){return this.pythonScript.endsWith(".exe")?this.pythonScript:"python";}
+  private get scriptArgs(){return this.pythonScript.endsWith(".exe")?[]:[this.pythonScript];}
   private db: DatabaseSync;
   private paused = false;
   private abort?: AbortController;
-  constructor(private root: string, private pythonScript: string, private ffmpeg: string, private ffprobe: string, private notify: (message: string, percent: number) => void, private grant: (file: string) => string) {
+  constructor(private root: string, private pythonScript: string, private ffmpeg: string, private ffprobe: string, private notify: (message: string, percent: number) => void, private grant: (file: string) => string, private peerGuide:(guide:string)=>string|undefined=()=>undefined) {
     this.db = new DatabaseSync(path.join(root, "shots.sqlite"));
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS files (hash TEXT, pipeline TEXT, file TEXT, metadata TEXT, status TEXT, PRIMARY KEY(hash,pipeline));
@@ -61,10 +67,32 @@ export class ShotAnalyzer {
         shots.push(shot);
       }
     }
-    for (const s of shots) for (const f of s.frames) this.grant(f.path);
+    const scope=analysisScope(guide);
+    const peer=this.peerGuide(guide);
+    const compatible=peer?analysisScope(peer):undefined;
+    const byInterval=new Map<string,Shot>(shots.map(s=>[interval(s.id),s]));
+    const other=this.db.prepare("SELECT data,pipeline FROM shots WHERE (pipeline=? OR pipeline GLOB ?) AND pipeline<>? AND json_extract(data,'$.status')='complete' ORDER BY rowid DESC")
+      .all(PIPELINE,PIPELINE+"-*",analysisScope(guide));
+    for(const row of other){
+      const s:Shot=JSON.parse(String(row.data));
+      if(!s.semantic)continue;
+      const key=interval(s.id), previous=byInterval.get(key);
+      if(previous?.status==="complete" && previous.semantic){
+        if(row.pipeline===compatible && previous.id.split(":")[1]===scope && !previous.verified && previous.startMs===s.startMs && previous.endMs===s.endMs){
+          previous.semantic.tags=[...new Set([...previous.semantic.tags,...s.semantic.tags])];
+        }
+        if(previous.id.split(":")[1]===scope || row.pipeline!==compatible)continue;
+      }
+      // Preserve the visual description from custom/retired guides without
+      // treating their unverified codes as labels for the current library.
+      if(row.pipeline!==compatible && !s.verified)s.semantic.tags=[];
+      byInterval.set(key,s);
+    }
+    const combined=[...byInterval.values()].sort((a,b)=>a.hash.localeCompare(b.hash)||a.startMs-b.startMs);
+    for (const s of combined) for (const f of s.frames) this.grant(f.path);
     const files = (this.db.prepare("SELECT * FROM files WHERE pipeline=?").all(PIPELINE) as any[]).map(r => ({ hash: r.hash, file: r.file, ...JSON.parse(r.metadata), status: r.status }));
     const totals = this.db.prepare("SELECT COUNT(*) calls, COALESCE(SUM(frames),0) frames, COALESCE(SUM(input_tokens),0) inputTokens, COALESCE(SUM(output_tokens),0) outputTokens, COALESCE(SUM(cost),0) costUsd FROM requests").get() as any;
-    return { shots, files, ...totals };
+    return { shots:combined, files, ...totals };
   }
   edit(id: string, patch: { startMs: number; endMs: number; description: string; tags: string[]; confirmedContext: string; verified: boolean }) {
     if (this.busy) throw new Error("Tạm dừng và kết thúc tác vụ trước khi chỉnh sửa shot.");
@@ -87,7 +115,7 @@ export class ShotAnalyzer {
     const folder = path.join(this.root, "shot-frames", hash, PIPELINE);
     await fs.mkdir(folder, { recursive: true });
     await new Promise<void>((resolve, reject) => {
-      const child = spawn("python", [this.pythonScript, "--file", file, "--output", folder, "--ffmpeg", this.ffmpeg, "--ffprobe", this.ffprobe], { windowsHide: true, shell: false, signal: this.abort?.signal });
+      const child = spawn(this.executable, [...this.scriptArgs, "--file", file, "--output", folder, "--ffmpeg", this.ffmpeg, "--ffprobe", this.ffprobe], { windowsHide: true, shell: false, signal: this.abort?.signal });
       let buffer = "", stderr = "", failure: Error | undefined;
       child.stderr.on("data", d => { stderr = (stderr + d).slice(-3000); });
       child.stdout.on("data", d => {
@@ -119,23 +147,48 @@ export class ShotAnalyzer {
     });
     this.db.prepare("UPDATE files SET status='detected' WHERE hash=? AND pipeline=?").run(hash, PIPELINE);
   }
-  async run(files: string[], apiKey: string, model: string, options: AnalyzerOptions, shotId?: string, guide = "") {
+  private completed(hash:string){
+    return new Set(this.db.prepare("SELECT id FROM shots WHERE hash=? AND (pipeline=? OR pipeline GLOB ?) AND json_extract(data,'$.status')='complete' AND json_extract(data,'$.semantic') IS NOT NULL")
+      .all(hash,PIPELINE,PIPELINE+"-*").map(r=>interval(String(r.id))));
+  }
+  private async cachedFile(file:string,thumbnail?:string){
+    const hash=thumbnail && path.basename(thumbnail).match(/^([a-f0-9]{64})\.jpg$/i)?.[1];
+    if(!hash)return 0;
+    const known=this.db.prepare("SELECT status,file FROM files WHERE hash=? AND pipeline=?").get(hash,PIPELINE);
+    if(!known || known.status==="detecting" || known.file!==file)return 0;
+    const completed=this.completed(hash);
+    const base=this.db.prepare("SELECT id FROM shots WHERE hash=? AND pipeline=?").all(hash,PIPELINE);
+    if(!base.length || !base.every(r=>completed.has(interval(String(r.id)))))return 0;
+    // Import already hashed the source to name the thumbnail. Recheck the
+    // digest if the file may have changed since import.
+    const [source,thumb]=await Promise.all([file,path.join(this.root,"cache",hash+".jpg")].map(f=>fs.stat(f).catch(()=>undefined)));
+    return source?.isFile() && thumb && source.mtimeMs<=thumb.mtimeMs?base.length:0;
+  }
+  async run(files: string[], apiKey: string, model: string, options: AnalyzerOptions, shotId?: string, guide = "", assets:import("../shared/types").Asset[] = []) {
     if (this.busy) throw new Error("Footage Analyzer đang chạy.");
     this.abort = new AbortController(); this.paused = false;
-    let calls = 0, framesSent = 0, reserved = 0;
+    let calls = 0, framesSent = 0, reserved = 0, reused = 0;
     try {
       for (let fi = 0; fi < files.length; fi++) {
         await this.checkpoint();
-        const file = files[fi], hash = await this.hash(file);
+        const file=files[fi];
+        this.notify("Đang kiểm tra dữ liệu đã lưu · "+path.basename(file),fi/files.length*100);
+        const thumbnail=assets.find(a=>a.path===file)?.thumbnail;
+        const cached=shotId?0:await this.cachedFile(file,thumbnail);
+        if(cached){reused+=cached;continue;}
+        const hash=await this.hash(file);
+        if(shotId && !shotId.startsWith(hash+":"))continue;
         const known = this.db.prepare("SELECT status FROM files WHERE hash=? AND pipeline=?").get(hash, PIPELINE);
         if (!known || known.status === "detecting") await this.detect(file, hash);
         else this.db.prepare("UPDATE files SET file=? WHERE hash=? AND pipeline=?").run(file, hash, PIPELINE);
         const scope = analysisScope(guide);
         const rows = this.db.prepare("SELECT data FROM shots WHERE hash=? AND pipeline=? ORDER BY rowid").all(hash, PIPELINE);
+        const completed=this.completed(hash);
         const shots = rows.flatMap(row => {
           const base = JSON.parse(String(row.data)) as Shot;
           const id = base.id.replace(":" + PIPELINE + ":", ":" + scope + ":");
-          if (shotId && shotId !== id) return [];
+          if (shotId && interval(shotId)!==interval(id)) return [];
+          if (!shotId && completed.has(interval(id))) { reused++; return []; }
           if (scope === PIPELINE) return [base];
           const saved = this.getShot(id);
           return [saved || { ...base, id, semantic: undefined, pass: 0, verified: false, status: "pending", error: undefined }];
@@ -147,7 +200,7 @@ export class ShotAnalyzer {
           if (shotId) { s.pass = 0; s.verified = false; }
           if (s.sampleStartMs !== s.startMs || s.sampleEndMs !== s.endMs || (shotId && s.missingSamplesMs.length)) {
             const folder = path.join(this.root, "shot-frames", hash, PIPELINE);
-            const { stdout } = await promisify(execFile)("python", [this.pythonScript, "--file", file, "--output", folder,
+            const { stdout } = await promisify(execFile)(this.executable, [...this.scriptArgs, "--file", file, "--output", folder,
               "--ffmpeg", this.ffmpeg, "--ffprobe", this.ffprobe, "--range-ms", String(s.startMs), String(s.endMs)],
               { windowsHide: true, signal: this.abort.signal, maxBuffer: 32 * 1024 * 1024 });
             Object.assign(s, JSON.parse(stdout));
@@ -226,8 +279,9 @@ export class ShotAnalyzer {
         }
         this.db.prepare("UPDATE files SET status='complete' WHERE hash=? AND pipeline=?").run(hash, PIPELINE);
       }
-      this.notify("Phân tích hoàn tất. Kiểm tra và xác nhận bối cảnh shot trước khi tự chọn footage.", 100);
-      return this.snapshot(guide);
+      const summary="Dùng lại "+reused+" đoạn đã lưu · "+(calls?calls+" lượt gọi OpenAI.":"Không gọi OpenAI.");
+      this.notify(summary,100);
+      return {...this.snapshot(guide),summary};
     } finally { this.abort = undefined; this.paused = false; }
   }
 }

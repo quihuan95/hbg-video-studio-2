@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createProject, timeline, voiceSignature } from "../shared/types";
 import {
+  cutToRecording,
   alignBeats,
   selectVoiceAlignment,
   srtTime,
@@ -159,4 +160,50 @@ test("outro nằm trong tổng thời lượng và dùng lại timing voice", ()
   assert.throws(() => fitVoiceTimeline(p), /phần nội dung còn/);
   p.duration = 1;
   assert.throws(() => bodyDurationMs(p), /chiếm hết/);
+});
+
+test("recording determines cuts, preserves natural pauses and leaves outro separate",()=>{
+  const p=fixture();
+  p.outro="outro.mov";p.outroDurationMs=3033;
+  p.voicePath="original.mp3";p.voiceDurationMs=3912;p.voiceSignature=voiceSignature(p);
+  p.captionCues=[{startMs:0,endMs:1350,text:"Hello"},{startMs:1550,endMs:3992,text:"HBG"}];
+  cutToRecording(p,[],()=>{});
+  assert.deepEqual(p.beats.map(b=>b.durationMs),[1450,2462]);
+  assert.equal(p.duration,6.945);
+  assert.equal(p.captionCues[1].endMs,3912);
+  assert.equal(p.voicePath,"original.mp3");
+  assert.equal(p.voiceDurationMs,3912);
+  validateTimeline(p,true);
+});
+test("recording longer than planned borrows free picture time without overlapping sources",()=>{
+  const p=fixture();
+  p.voicePath="original.mp3";p.voiceDurationMs=7400;p.voiceSignature=voiceSignature(p);
+  p.captionCues=[{startMs:0,endMs:4500,text:"Hello"},{startMs:4550,endMs:7350,text:"HBG"}];
+  cutToRecording(p,[],()=>{});
+  assert.deepEqual(p.beats.map(b=>b.durationMs),[4000,3400]);
+  assert.equal(p.captionCues[0].endMs,4500);
+  validateTimeline(p,true);
+});
+
+import {removePicture,narrationGroups,editNarration,narrationCues,recordingText} from "../shared/narration";
+test("a spoken line and its translation stay whole across montage cuts",()=>{
+  const p:import("../shared/types").Project=fixture();
+  p.beats.forEach(b=>b.planSegment="Hook");
+  p.beats[0].voice="Company Trip nước ngoài: làm";
+  p.beats[1].voice="thế nào để đi nhiều nơi?";
+  p.beats[0].caption="For an overseas company trip, how";
+  p.beats[1].caption="can you visit more places?";
+  p.captionCues=[{startMs:20,endMs:2500,text:p.beats[0].caption},{startMs:2600,endMs:5700,text:p.beats[1].caption}];
+  const [g]=narrationGroups(p.beats);
+  assert.equal(g.voice,"Company Trip nước ngoài: làm thế nào để đi nhiều nơi?");
+  assert.deepEqual(narrationCues(p),[{startMs:20,endMs:5700,text:"For an overseas company trip, how can you visit more places?"}]);
+  for(const i of [0,1])assert.equal(removePicture(p.beats,i)[0].voice,g.voice);
+  p.beats=editNarration(p.beats,g,"voice","Đi thôi!");
+  assert.equal(recordingText(p),"Đi thôi!");
+  const chars=[..."Đi thôi!"];
+  const aligned=alignBeats(p,{characters:chars,character_start_times_seconds:chars.map((_,i)=>i*.2),character_end_times_seconds:chars.map((_,i)=>(i+1)*.2)});
+  assert.equal(aligned.length,2);
+  assert.equal(aligned[1].endMs,1600);
+  p.beats[1].sectionStart=true;
+  assert.equal(narrationGroups(p.beats).length,2);
 });

@@ -1,3 +1,4 @@
+import {parseFootageMessage} from "./footage-paths";
 import {planRowSchema,planSlots,type SceneDefinition,type PlanRow} from "./scene-library";
 import type {Project,PlanChat} from "./types";
 
@@ -30,18 +31,31 @@ function table(text:string) {
   return rows;
 }
 
+const timeHeader=/^time\s*(?:line|code)\b/i;
+export function sheetPaths(text:string){
+  if(!text.includes("\t"))return [];
+  const rows=table(text);
+  const h=rows.findIndex(r=>r.some(c=>timeHeader.test(c)));
+  if(h<0)return [];
+  const cols=rows[h].flatMap((c,i)=>/^(source\b|footage\b|đường dẫn\b|nguồn\b)/i.test(c)?[i]:[]);
+  return parseFootageMessage(rows.slice(h+1).flatMap(r=>cols.map(i=>r[i])).join("\n")).paths;
+}
+
 export function sheetPlan(text:string,p:Project,library:SceneDefinition[]):PlanChat["proposal"] {
-  if(!text.includes("\t")||!text.match(/timeline/i))return;
+  if(!text.includes("\t")||!text.match(/time\s*(?:line|code)/i))return;
   const data=table(text);
-  const h=data.findIndex(r=>r.some(c=>/^timeline/i.test(c))&&r.some(c=>/^phân đoạn/i.test(c)));
+  const h=data.findIndex(r=>r.some(c=>timeHeader.test(c))&&r.some(c=>/^phân đoạn/i.test(c)));
   if(h<0)return;
   const col=(re:RegExp)=>data[h].findIndex(c=>re.test(c));
-  const time=col(/^timeline/i),name=col(/^phân đoạn/i),visuals=col(/^hình ảnh/i),
-    voice=col(/^(voice\s*over|lời đọc)/i),screen=col(/^(text on.screen|chữ màn hình)/i),codes=col(/^(nhóm phân cảnh|mã cảnh)/i);
-  if([visuals,voice,codes].includes(-1))throw new Error("Thiếu cột hình ảnh, lời đọc hoặc nhóm phân cảnh.");
+  const time=col(timeHeader),name=col(/^phân đoạn/i),visuals=col(/^hình ảnh/i),
+    voice=col(/^(voice[\s-]*over|lời đọc)/i),screen=col(/^(highlight text|text on.screen|chữ màn hình)/i),codes=col(/^(nhóm phân cảnh|mã cảnh)/i);
+  const caption=col(/^(eng\s*sub|phụ đề tiếng anh)/i);
+  if([visuals,voice].includes(-1))throw new Error("Thiếu cột hình ảnh hoặc lời đọc.");
   const rows:PlanRow[]=[];
   let end=0;
   for(const r of data.slice(h+1)){
+    if(!r[time] && r.some(c=>/^thông tin đăng tải$/i.test(c)))break;
+    if(!r[time] && r.some(c=>/^lưu ý(?:\s|$)/i.test(c)))continue;
     if(!r[time]&&!r[codes]&&!r[voice]&&!r[name])continue;
     const match=r[time]?.match(/^(\d+(?:[.,]\d+)?)\s*s?\s*[-–—→]\s*(\d+(?:[.,]\d+)?)\s*s?$/i);
     const ms=(v:string)=>Math.round(Number(v.replace(",","."))*1000);
@@ -49,7 +63,8 @@ export function sheetPlan(text:string,p:Project,library:SceneDefinition[]):PlanC
       throw new Error("Kiểm tra timeline ở phân đoạn "+(rows.length+1)+". Các mốc giây phải liên tiếp từ 0.");
     const start=end;end=ms(match[2]);
     const parsed=planRowSchema.safeParse({name:r[name],visuals:r[visuals],voice:r[voice],onScreen:r[screen]??"",
-      seconds:(end-start)/1000,codes:r[codes]?.toUpperCase()});
+      seconds:(end-start)/1000,...(caption>=0?{caption:r[caption]??""}:{}),
+      ...(codes<0?{codes:"",byDescription:true}:{codes:r[codes]?.toUpperCase()})});
     if(!parsed.success)throw new Error("Kiểm tra dữ liệu phân đoạn "+(rows.length+1)+".");
     rows.push(parsed.data);
   }

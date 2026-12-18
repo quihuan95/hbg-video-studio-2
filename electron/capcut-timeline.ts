@@ -1,3 +1,4 @@
+import {narrationCues} from "../shared/narration";
 import { bridges } from "../shared/mix";
 import { onScreenCues } from "../shared/sections";
 import { randomUUID as id } from "node:crypto";
@@ -126,8 +127,8 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
         fixed_width: -1, fixed_height: -1, oneline_cutoff: false, font_size: size, text_color: "#FFFFFF",
         ...(title ? {font_name: "Montserrat", font_path: fontPath} : {}),
         content: JSON.stringify({text:c.text, styles:[style], layer_weight:1}),
-        global_alpha: 1, background_alpha: title ? 1 : 0, background_color: title ? "#000000" : "",
-        background_style: title ? 1 : 0, background_round_radius: 0.12,
+        global_alpha: 1, background_alpha: title ? 1 : 0, background_color: title ? "#023586" : "",
+        background_style: title ? 1 : 0, background_round_radius: title ? 0 : 0.12,
         background_height: 0.14, background_width: 0.14,
         // CapCut stores the centered slider position (50%) as zero displacement.
         background_horizontal_offset: 0, background_vertical_offset: 0, check_flag: 7,
@@ -140,7 +141,7 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
       t.segments.push(item);
     }
   };
-  addTexts("Subtitles",p.captionCues || timeline(p).map(b=>({text:b.caption,startMs:b.timelineInMs,endMs:b.timelineOutMs})));
+  addTexts("Subtitles",narrationCues(p));
   const titles = onScreenCues(p);
   if (titles.length) addTexts("Text on-screen",titles);
   if (p.logo) {

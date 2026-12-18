@@ -25,9 +25,25 @@ export const beatSchema = z.object({
   sourceInMs: z.number().int().min(0).max(86400000),
 });
 export const chatSchema=z.object({
+  footageMode:z.boolean().optional(),
   memoryKey:z.string().max(64).optional(),
   turns:z.array(z.object({request:text,reply:z.string().max(4000)})).max(30),
-  proposal:z.object({duration:z.number().min(5).max(600),ratio:z.enum(["9:16","1:1","16:9"]),rows:z.array(planRowSchema).min(1).max(100)}).optional()
+  proposal:z.object({
+    picks:z.array(z.object({assetId:z.string().max(100),shotId:z.string().max(500),startMs:z.number().int().nonnegative()}).nullable()).min(1).max(100).optional(),
+    duration:z.number().min(5).max(600),ratio:z.enum(["9:16","1:1","16:9"]),rows:z.array(planRowSchema).min(1).max(100)}).optional()
+});
+const assetSchema=z.object({
+  placeholder: z.boolean().optional(),
+  id: z.string().max(100),
+  name: text,
+  path,
+  kind: z.enum(["video", "image"]),
+  durationMs: z.number().min(0),
+  width: z.number().min(0),
+  height: z.number().min(0),
+  thumbnail: path.optional(),
+  error: text.optional(),
+  description: text.optional(),
 });
 export const projectSchema = z.object({
   planChat:chatSchema.optional(),
@@ -49,30 +65,18 @@ export const projectSchema = z.object({
   version: z.literal(1),
   id: z.string().uuid(),
   title: text.default(""),
+  postTitle:z.string().max(160).optional(),postDescription:z.string().max(5000).optional(),
   category: z.enum(["event", "tour"]).optional(),
   objective: text.optional(),
   audience: text.optional(),
-  duration: z.number().min(5).max(600),
+  duration: z.number().min(0.1).max(600),
   ratio: z.enum(["9:16", "1:1", "16:9"]),
   cta: text.optional(),
   hotline: text,
-  assets: z
-    .array(
-      z.object({
-        placeholder: z.boolean().optional(),
-        id: z.string().max(100),
-        name: text,
-        path,
-        kind: z.enum(["video", "image"]),
-        durationMs: z.number().min(0),
-        width: z.number().min(0),
-        height: z.number().min(0),
-        thumbnail: path.optional(),
-        error: text.optional(),
-        description: text.optional(),
-      }),
-    )
-    .max(5000),
+  assets:z.array(assetSchema).max(5000),
+  inactiveAssets:z.array(assetSchema).max(5000).optional(),
+  allowStockFallback:z.boolean().optional(),
+  projectSourcesOnly:z.boolean().optional(),
   beats: z.array(beatSchema).max(500),
   flags: z.array(text).max(1000),
   brandApplied: z.boolean().optional(),
@@ -92,6 +96,7 @@ export const projectSchema = z.object({
   voicePath: path.optional(),
   voiceSignature: text.optional(),
   voiceDurationMs: z.number().min(0).optional(),
+  independentCaptions:z.boolean().optional(),
   captionCues: z
     .array(
       z.object({ startMs: z.number().min(0), endMs: z.number().min(0), text }),

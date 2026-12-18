@@ -130,14 +130,20 @@ dialog.showSaveDialog = async () => ({
   filePath: path.join(work, ++saveCount === 1 ? "timeline.json" : "result.mp4"),
 });
 let classifyCalls = 0;
+let testingProjectImage = false;
 let guidedAsset;
 const guide = "Vận hành thiết bị: tay thao tác trên bàn điều khiển";
 const reply = value => Response.json({output:[{content:[{type:"output_text", text:JSON.stringify(value)}]}]});
 let voiceRequests = 0;
 let chatCalls=0,captionCalls=0;
 let rewriteRequests = 0;
+let rewriteQueue=[];
+let updateChecks=0;
 const originalFetch = global.fetch;
 global.fetch = async (url, options) => {
+  if(String(url)==="https://github.com/quihuan95/hbg-video-studio-2/releases/latest/download/hbg-update.json"){updateChecks++;return new Response("",{status:404});}
+  if(String(url)==="https://docs.google.com/document/d/ConfigExample01/export?format=txt")return new Response('{"reuse":{"reuseDays":30}}');
+  if(String(url)==="https://drive.usercontent.google.com/download?id=ConfigExample02&export=download")return new Response('{"voiceModel":"eleven_multilingual_v2"}');
   if (String(url)==="https://docs.google.com/document/d/ExampleDoc13/export?format=txt")return new Response("Nội dung Docs");
   if (String(url)==="https://docs.google.com/spreadsheets/d/ExampleSheet13/export?format=csv&gid=123")return new Response("TR01,Đà Lạt cuối năm – đồi thông");
   if (String(url)==="https://drive.usercontent.google.com/download?id=ExampleFile13&export=download")return new Response(fs.readFileSync(briefFile));
@@ -166,6 +172,15 @@ global.fetch = async (url, options) => {
       assert.ok(!parts[0].text.includes(video));
       assert.ok(!parts[0].text.includes("Không gửi nội dung này"));
       const c=JSON.parse(parts[0].text.split("\n").pop());
+      if(c.footage){
+        assert.equal(c.footage.timeline[0].missing,true);
+        const available=c.footage.available[0];
+        assert.ok(available.codes.includes("SC05"));
+        assert.ok(available.maxSeconds>=5);
+        assert.ok(body.text.format.schema.properties.rows.items.properties.shot);
+        return reply({intent:"plan",reply:"Đổi sang không gian.",projectRules:[],duration:5,ratio:"9:16",
+          rows:[{name:"Đã thay",seconds:7,codes:"SC05",shot:available.shot,visuals:"Góc rộng",voice:"Xin chào HBG",onScreen:"HBG"}]});
+      }
       assert.equal(c.globalRules,"Giọng kể tự nhiên.");
       assert.equal(c.projectNotes,chatCalls===1?undefined:"Gala cuối năm");
       assert.equal(c.documents.length,1);
@@ -189,13 +204,13 @@ global.fetch = async (url, options) => {
     if (body.text?.format?.name === "shot_analysis") {
       classifyCalls++;
       const parts = body.input[0].content;
-      assert.equal(parts.filter(part => part.type === "input_image").length, 2);
-      assert.deepEqual(parts.filter(part => part.type === "input_text").slice(1).map(part => part.text),
+      assert.equal(parts.filter(part => part.type === "input_image").length, testingProjectImage ? 1 : 2);
+      if (!testingProjectImage) assert.deepEqual(parts.filter(part => part.type === "input_text").slice(1).map(part => part.text),
         ["Grid 1/2: timestampMs=[500,1500,2500,3500]", "Grid 2/2: timestampMs=[4500,5500]"]);
       const libraryMode = parts[0].text.includes("SC05:");
       assert.ok(libraryMode || parts[0].text.includes(guide));
       if (libraryMode) assert.ok(parts[0].text.includes("tháo dỡ sau sự kiện"));
-      return reply({description:"Kiểm tra đường truyền ảnh", tags:[libraryMode ? "SC05" : "Vận hành thiết bị"], subjects:[], actions:[], setting:"", angle:"wide", cameraMotion:"unknown", quality:"good", visualIntent:[], uncertainties:[], needsReview:false, complexAction:false, contradiction:false});
+      return reply({description:"Kiểm tra đường truyền ảnh", tags:[testingProjectImage ? "SC12" : libraryMode ? "SC05" : "Vận hành thiết bị"], subjects:[], actions:[], setting:"", angle:"wide", cameraMotion:"unknown", quality:"good", visualIntent:[], uncertainties:[], needsReview:false, complexAction:false, contradiction:false});
     }
     if (guidedAsset && (body.input[0].content[0].text.includes(guide) || body.input[0].content[0].text.includes("Kế hoạch:"))) {
       assert.ok(body.input[0].content[0].text.includes(guidedAsset.id));
@@ -203,9 +218,9 @@ global.fetch = async (url, options) => {
     }
     rewriteRequests++;
     const prompt = JSON.parse(options.body).input[0].content[0].text;
-    const text = prompt.includes("rút gọn câu")
+    const text = rewriteQueue.shift() || (prompt.includes("rút gọn câu")
       ? "Xin chào HBG"
-      : "Xin chào HBG. Đây là lời đọc được cân theo thời lượng.";
+      : "Xin chào HBG. Đây là lời đọc được cân theo thời lượng.");
     return new Response(
       JSON.stringify({
         output: [
@@ -328,7 +343,9 @@ app.on("browser-window-created", (_event, window) => {
         `window.studio.voice(${JSON.stringify(project)})`,
       );
       assert.ok(voiced.voicePath);
-      assert.equal(voiced.voiceDurationMs, 4800);
+      assert.ok(Math.abs(voiced.voiceDurationMs-4000)<100);
+      assert.equal(voiced.beats[0].durationMs,voiced.voiceDurationMs);
+      assert.deepEqual(fs.readFileSync(voiced.voicePath),fs.readFileSync(audio));
       assert.ok(voiced.captionCues[0].endMs < 4800);
       assert.equal(voiced.captionCues[0].text, "Hello HBG");
       await window.webContents.executeJavaScript(
@@ -354,12 +371,29 @@ app.on("browser-window-created", (_event, window) => {
       const call = (method, ...args) => window.webContents.executeJavaScript(
         "(async()=>{try{return {value:await window.studio." + method + "(..." + JSON.stringify(args) + ")}}catch(e){return {error:e.message}}})()"
       ).then(result=>{if(result.error) throw new Error(method+" "+result.error);return result.value;});
+      const localScan=await call("scanFootagePaths",[fixtures,video,path.join(fixtures,"missing.mov")]);
+      assert.equal(localScan.files.length,3);
+      assert.ok(localScan.sources[2].warning);
+      await assert.rejects(call("importScanned",localScan.id,[audio]),/ngoài danh sách/);
+      const picked=await call("importScanned",localScan.id,[video,video]);
+      assert.equal(picked.length,1);
+      assert.equal(picked[0].path,video);
       await call("saveSettings", {openaiKey:"offline-test-only", elevenKey:"offline-test-only", model:"gpt-4.1-mini", voiceId:"offline-voice", voiceModel:"eleven_multilingual_v2"});
+      const cloudLink="https://docs.google.com/document/d/ConfigExample01/edit";
+      assert.equal((await call("syncSettings",cloudLink)).cloudSource,cloudLink);
+      const driveLink="https://drive.google.com/file/d/ConfigExample02/view";
+      assert.equal((await call("syncSettings",driveLink)).cloudSource,driveLink);
+      await assert.rejects(call("syncSettings","https://docs.google.com/document/d/ExampleDoc13/edit"),/JSON/);
+      assert.equal((await call("settings")).cloudSource,driveLink);
+      assert.equal(await call("savedElevenLabsKey"),"offline-test-only");
+      console.log("PASS: cloud sync Docs + Drive JSON, preserve keys, rollback invalid input");
       const guided = {...project, title:"", id:randomUUID(), sceneGuide:guide, assets:[guidedAsset], beats:[], musicEnabled:false};
       const analyzed = await call("analyze", guided);
       const classified = await call("analyzerSnapshot", guide);
       assert.ok(classified.shots.some(s => s.semantic?.tags.includes("Vận hành thiết bị")));
-      assert.equal((await call("analyzerSnapshot", "Khán giả")).shots.length, 0);
+      const fromOtherGuide=await call("analyzerSnapshot","Khán giả");
+      assert.equal(fromOtherGuide.shots.length,1);
+      assert.deepEqual(fromOtherGuide.shots[0].semantic.tags,[]);
       const firstCalls = classifyCalls;
       assert.equal(firstCalls, 1);
       await call("analyze", guided);
@@ -370,8 +404,43 @@ app.on("browser-window-created", (_event, window) => {
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(work, "userdata","scene-library.json"), "utf8")).rows, library);
       const coded = {...guided, sceneGuide:undefined, scenePlan:[{name:"Hook",visuals:"Kiểm tra đường truyền ảnh",voice:"Xin chào HBG",seconds:5,codes:"SC04 / SC05"}]};
       await call("analyze", coded);
+      assert.equal(classifyCalls,firstCalls);
+      await call("analyzerRun",coded,{},classified.shots[0].id);
+      assert.equal(classifyCalls,firstCalls+1);
+      const tourCached=await call("analyzerRun",{...coded,category:"tour"},{});
+      assert.equal(classifyCalls,firstCalls+1);
+      assert.ok(tourCached.summary.includes("Không gọi OpenAI"));
+      assert.equal(tourCached.shots.filter(s=>s.hash===classified.shots[0].hash).length,1);
+      assert.ok(tourCached.shots.some(s=>s.semantic?.tags.includes("SC05")));
+      console.log("PASS: one paid analysis across guides, only explicit reanalysis sends images");
       const ui = code => window.webContents.executeJavaScript(code, true);
       const clickText = (selector, label) => ui(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(el=>el.textContent.includes(${JSON.stringify(label)})).click()`);
+      await clickText(".workflow button","Kịch bản");
+      await waitFor("document.querySelector('.beat-editor')");
+      const afterImportCount=classifyCalls;
+      await clickText("button","Sửa kịch bản theo footage");
+      await waitFor("document.querySelector('.brief-request')?.value.includes('theo footage')");
+      await waitFor("document.querySelector('.brief-chat .analysis-guide')?.textContent.includes('0 đoạn đã phân tích')");
+      assert.ok(await ui("document.querySelector('.brief-actions .primary').disabled"));
+      const requestBeforeAnalysis=await ui("document.querySelector('.brief-request').value");
+      assert.ok(await ui("document.querySelector('.analysis-guide .analyze-project')"));
+      await clickText(".missing-footage-actions button","Mở bước Footage");
+      await waitFor("document.querySelector('.footage-library-heading')");
+      await clickText(".analysis-guide button","Quay lại yêu cầu");
+      await waitFor("document.querySelector('.brief-request')");
+      assert.equal(await ui("document.querySelector('.brief-request').value"),requestBeforeAnalysis);
+      assert.equal(classifyCalls,afterImportCount);
+      await waitFor("document.querySelector('.missing-footage-actions .analyze-project:enabled')");
+      testingProjectImage=true;
+      await clickText(".missing-footage-actions button","Phân tích footage");
+      await waitFor("!document.querySelector('.brief-chat .analysis-guide') && !document.querySelector('.brief-actions .primary').disabled && !document.querySelector('.progress-card')");
+      assert.equal(await ui("document.querySelector('.brief-request').value"),requestBeforeAnalysis);
+      testingProjectImage=false;
+      assert.ok(classifyCalls>afterImportCount);
+      console.log("PASS: direct project analysis keeps draft and enables sending");
+      console.log("PASS: imported vs analysed, free navigation and draft preserved");
+      assert.equal(chatCalls,0);
+      await ui(`{const input=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'');input.dispatchEvent(new Event('input',{bubbles:true}));}`);
       await clickText(".workflow button","Xuất video");
       await waitFor("document.querySelector('.draft-options')");
       await ui("document.querySelector('.draft-options').open=true");
@@ -393,10 +462,84 @@ app.on("browser-window-created", (_event, window) => {
       assert.ok(await ui("Math.abs(document.querySelector('.project-card').offsetWidth-document.querySelector('.project-card').offsetHeight)<=1"));
       await clickText("nav button","Kho footage");
       await waitFor("document.querySelectorAll('.stock-grid article').length===3");
-      await ui("document.querySelector('.stock-grid button:not(:disabled)').click()");
+      await ui("window.savedConfirm=window.confirm; window.confirm=()=>false; document.querySelector('.stock-trash').click()");
+      assert.equal((await call("footageStock")).length,3);
+      await ui("window.confirm=()=>true; document.querySelector('.stock-trash').click()");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===2");
+      assert.equal((await call("footageStock")).length,2);
+      await ui("document.querySelector('.stock-undo button').click()");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===3");
+      const shiftClick=(selector,index)=>ui("document.querySelectorAll("+JSON.stringify(selector)+")["+index+"].dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true,cancelable:true}))");
+      await ui("document.querySelectorAll('.stock-pick input')[0].click()");
+      await shiftClick(".stock-grid .gallery-open",2);
+      await waitFor("document.querySelectorAll('.stock-pick input:checked').length===3");
+      await clickText(".stock-tools button","Gắn nhãn");
+      await waitFor("document.querySelector('.label-editor[open] input')");
+      await ui(`{const el=document.querySelector('.label-editor input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Hội nghị Mùa Xuân, Hội nghị Mùa Hè, Hội nghị Mùa Thu');el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await clickText(".label-editor button","Lưu nhãn");
+      await waitFor("document.querySelectorAll('.stock-card-labels .toggle-labels[aria-expanded=false]').length===3");
+      assert.equal(await ui("document.querySelector('.stock-card-labels').querySelectorAll('button[title]').length"),2);
+      await ui("document.querySelector('.toggle-labels').click()");
+      await waitFor("document.querySelectorAll('.toggle-labels[aria-expanded=true]').length===1");
+      assert.ok(await ui("document.querySelector('.stock-card-labels').querySelectorAll('button[title]').length>2"));
+      await ui("document.querySelector('.toggle-labels').click()");
+      await waitFor("document.querySelectorAll('.toggle-labels[aria-expanded=true]').length===0");
+      console.log("PASS: stock labels expand independently and collapse");
+      assert.ok((await call("footageStock")).every(r=>r.labels.some(l=>l.value==="Hội nghị Mùa Xuân"&&!l.auto)));
+      await ui(`{const el=document.querySelector('.stock-tools input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'hoi nghi mua xuan');el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      assert.equal(await ui("document.querySelectorAll('.stock-grid article').length"),3);
+      await ui(`{const el=document.querySelector('.stock-tools input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'');el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await ui("document.querySelector('.edit-labels').click()");
+      await clickText(".label-editor .stock-labels button","Hội nghị Mùa Xuân");
+      await clickText(".label-editor button","Lưu nhãn");
+      await waitFor("!document.querySelector('.label-editor')");
+      assert.ok(!(await call("footageStock")).every(r=>r.labels.some(l=>l.value==="Hội nghị Mùa Xuân")));
+      console.log("PASS: bulk event labels, Vietnamese search and removal");
+      await ui("document.querySelectorAll('.stock-grid .gallery-open')[2].click()");
+      await shiftClick(".stock-pick input",0);
+      await waitFor("document.querySelectorAll('.stock-pick input:checked').length===3");
+      await clickText(".stock-tools button","Bỏ chọn");
+      await shiftClick(".stock-pick input",2);
+      assert.equal(await ui("document.querySelectorAll('.stock-pick input:checked').length"),1);
+      await clickText(".stock-tools button","Bỏ chọn");
+      console.log("PASS: Shift selection in both directions across cards and checkboxes, clear resets anchor");
+      await ui("document.querySelectorAll('.stock-pick input')[0].click()");
+      await ui("document.querySelectorAll('.stock-pick input')[2].click()");
+      await waitFor("document.querySelector('.stock-tools .stock-remove').textContent.includes('(2)')");
+      const kept=await ui("document.querySelectorAll('.stock-grid article')[1].querySelector('details p').textContent");
+      await clickText(".stock-tools button","Xóa khỏi kho");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===1");
+      assert.deepEqual((await call("footageStock")).map(r=>r.asset.path),[kept]);
+      await ui("document.querySelector('.stock-undo button').click()");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===3");
+      await clickText(".stock-tools button","Chọn tất cả");
+      await clickText(".stock-tools button","Xóa khỏi kho");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===0");
+      await ui("window.confirm=window.savedConfirm;document.querySelector('.stock-undo button').click()");
+      await waitFor("document.querySelectorAll('.stock-grid article').length===3");
+      assert.ok(fs.existsSync(image)&&fs.existsSync(video));
+      console.log("PASS: stock removal, cancel, bulk delete and undo preserve originals");
+      await ui("[...document.querySelectorAll('.stock-grid .gallery-open')].find(b=>!b.textContent.includes('Trong dự án')&&!b.textContent.includes('Lỗi đọc file')).click()");
       await clickText(".stock-tools button","Thêm vào dự án");
       await waitFor("document.querySelector('.upload-zone')");
       assert.equal(await ui("!!document.querySelector('.reuse-rules')"),false);
+      const beforeSourceChange=classifyCalls;
+      await clickText(".source-box button","Chỉnh sửa footage");
+      await waitFor("document.querySelector('.source-dialog[open] .source-list input')");
+      assert.equal(await ui("document.querySelector('.source-controls input[type=checkbox]').checked"),true);
+      await ui("[...document.querySelectorAll('.source-list label')].find(l=>l.textContent.includes('Chưa dùng')).querySelector('input').click()");
+      await clickText(".source-dialog button","Áp dụng");
+      await waitFor("!document.querySelector('.source-dialog') && document.querySelector('.source-box').innerText.includes('Đã tắt')");
+      const selectedProject=(await call("load")).find(p=>p.projectSourcesOnly && p.inactiveAssets?.length===1);
+      assert.ok(selectedProject);
+      assert.ok(!selectedProject.assets.some(a=>a.id===selectedProject.inactiveAssets[0].id));
+      await clickText(".source-box button","Chỉnh sửa footage");
+      await ui("document.querySelector('.source-controls input[type=checkbox]').click()");
+      await clickText(".source-dialog button","Chọn tất cả");
+      await clickText(".source-dialog button","Áp dụng");
+      await waitFor("!document.querySelector('.source-dialog') && !document.querySelector('.source-box').innerText.includes('Đã tắt')");
+      assert.equal(classifyCalls,beforeSourceChange);
+      console.log("PASS: choose project sources, persist, enable again without paid analysis");
       const originalLocal=process.env.LOCALAPPDATA;
       const originalPicker=dialog.showOpenDialog;
       const selectedRoot=path.join(work,"selected-root");
@@ -406,6 +549,10 @@ app.on("browser-window-created", (_event, window) => {
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selectedRoot]});
       await clickText("button","Cài đặt ứng dụng");
       await waitFor("document.querySelector('.modal .reuse-rules')");
+      await waitFor("document.querySelector('.modal')?.textContent.includes('GitHub Releases')");
+      assert.equal((await call("updateApp","status")).current,app.getVersion());
+      assert.equal(updateChecks,1);
+      await assert.rejects(call("updateApp","check"),/GitHub/);
       await waitFor("document.querySelectorAll('.capcut-destination button').length===2");
       assert.ok(await ui("document.querySelector('.capcut-destination').getBoundingClientRect().top-document.querySelector('.reuse-rules').getBoundingClientRect().bottom>=15"));
       await clickText(".capcut-destination button","Chọn thư mục");
@@ -518,6 +665,12 @@ app.on("browser-window-created", (_event, window) => {
       await ui("document.querySelector('.sidebar-projects button').click()");
       await waitFor("document.querySelector('.brief-request')");
       assert.ok(await ui("Array.from(document.querySelectorAll('.editor-content > fieldset > .card')).every(card=>Math.abs(card.offsetWidth-document.querySelector('.workflow').offsetWidth)<=1)"),"Setup cards span the workflow width");
+      const pasted=fixtures+"\\\n"+JSON.stringify(video).replaceAll("\\\\","\\");
+      await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(pasted)});el.dispatchEvent(new Event('input',{bubbles:true}));}`);
+      await clickText(".path-import button","Quét đường dẫn");
+      await waitFor("document.querySelectorAll('.path-import .path-sources > div').length===2");
+      await clickText(".path-import button","Bỏ đường dẫn");
+      await waitFor("document.querySelector('.brief-request').value===''");
       await clickText(".brief-tools button","Word / Excel");
       await waitFor("document.querySelector('.brief-excerpt option:nth-child(2)')");
       await ui("{const s=document.querySelector('.brief-excerpt select');s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));}");
@@ -590,6 +743,23 @@ app.on("browser-window-created", (_event, window) => {
       const phPlan=await call("applyPlan",{...other,id:randomUUID(),useFootagePlaceholders:true});
       const imageFor=p=>p.assets.find(a=>a.placeholder&&a.id===p.beats[0].assetId);
       assert.ok(phPlan.beats[0].placeholderFor && fs.existsSync(imageFor(phPlan).path));
+      const promptForCuts="Sửa kịch bản để tận dụng footage đã nhập";
+      const beforeRevision=classifyCalls;
+      const scoped=await call("discussPlan",phPlan,promptForCuts);
+      assert.equal(scoped.proposal.picks[0].assetId,guidedAsset.id);
+      assert.equal(scoped.proposal.rows[0].seconds,6);
+      assert.equal(scoped.proposal.duration,6);
+      assert.match(scoped.turns.at(-1).reply,/tự điều chỉnh/);
+      assert.equal(phPlan.beats[0].sceneCodes[0],"SC01");
+      const approved={...phPlan,id:randomUUID(),duration:scoped.proposal.duration,beats:[],scenePlan:scoped.proposal.rows,planChat:scoped};
+      await assert.rejects(call("applyPlan",{...approved,assets:[]}),/thiếu footage/);
+      const revision=await call("applyPlan",approved);
+      assert.equal(revision.beats[0].assetId,guidedAsset.id);
+      assert.ok(!revision.beats[0].placeholderFor && !revision.planChat.proposal);
+      assert.equal(classifyCalls,beforeRevision);
+      const noFiles=await call("discussPlan",{...phPlan,assets:[]},promptForCuts);
+      assert.match(noFiles.turns.at(-1).reply,/Chưa gọi AI/);
+      console.log("PASS: footage-aware rewrite, no video calls, exact picks on approval, stale picks refused");
       const same=(await call("fillMissingScenes",phPlan)).project;
       assert.equal(imageFor(same).id,imageFor(phPlan).id);
       const restored=(await call("fillMissingScenes",{...same,assets:same.assets.filter(a=>!a.placeholder)})).project;
@@ -608,6 +778,18 @@ app.on("browser-window-created", (_event, window) => {
       assert.equal(planned.beats[0].caption,"Hello HBG");
       console.log("PASS: translating one scene preserves manual captions and cue times");
       const withVoice = await call("voice", planned);
+      const original=planned.beats[0];
+      const sharedLine={...planned,id:randomUUID(),avoidRepeatedShots:false,beats:[
+        {...original,durationMs:2200,sectionStart:true,voice:"Xin chào",caption:"Hello"},
+        {...original,id:randomUUID(),sourceInMs:original.sourceInMs+2200,durationMs:2800,sectionStart:false,voice:"HBG",caption:"HBG"}
+      ]};
+      const charged=voiceRequests;
+      const grouped=await call("voice",sharedLine);
+      assert.equal(voiceRequests,charged);
+      assert.equal(grouped.beats.length,2);
+      assert.equal(grouped.captionCues.length,2);
+      assert.equal(grouped.voicePath,withVoice.voicePath);
+      console.log("PASS: a whole spoken line spans multiple shots and reuses the original recording");
       const draftDir = path.join(work, "draft");
       fs.mkdirSync(draftDir);
       fs.writeFileSync(path.join(draftDir,"draft_content.json"), JSON.stringify({id:"offline-draft"}));
@@ -627,7 +809,13 @@ app.on("browser-window-created", (_event, window) => {
         const scored=split(withVoice);
         const sound=await call("previewSound",scored);
         assert.ok(fs.statSync(sound).size>1000);
+        const cover=await call("previewCover",scored);
+        assert.ok(fs.statSync(cover).size>1000);
         const created=await call("exportCapCut",scored);
+        assert.deepEqual(fs.readFileSync(path.join(created,"draft_cover.jpg")),fs.readFileSync(cover));
+        assert.ok(fs.readFileSync(path.join(created,"draft_cover.txt"),"utf8").includes("Xin chào HBG"));
+        assert.ok(fs.existsSync(JSON.parse(fs.readFileSync(path.join(created,"draft_meta_info.json"))).draft_cover));
+        console.log("PASS: cover preview, CapCut cover and post");
         const scoredDraft=JSON.parse(fs.readFileSync(path.join(created,"draft_content.json"),"utf8"));
         assert.ok(scoredDraft.tracks.some(t=>t.name==="Nhạc nền"));
         const [transition]=scoredDraft.materials.transitions;
@@ -689,6 +877,10 @@ app.on("browser-window-created", (_event, window) => {
         `window.studio.render(${JSON.stringify(project)})`,
       );
       assert.ok(fs.statSync(result.output).size > 1000);
+      const base=result.output.slice(0,-4);
+      assert.ok(fs.statSync(base+".jpg").size>1000);
+      assert.ok(fs.readFileSync(base+".txt","utf8").includes("Hello")||fs.readFileSync(base+".txt","utf8").includes("Xin chào"));
+      console.log("PASS: MP4 cover and post");
       const probe = spawnSync(
         require.resolve("@ffprobe-installer/win32-x64/ffprobe.exe"),
         [
@@ -917,21 +1109,26 @@ app.on("browser-window-created", (_event, window) => {
       await window.webContents.executeJavaScript(
         `window.studio.saveSettings(${JSON.stringify({ openaiKey: "offline-test-only", elevenKey: "", voiceId: "offline-voice", voiceModel: "eleven_multilingual_v2", model: "offline-model" })})`,
       );
-      await assert.rejects(call("voice",{...project,duration:10}), /Lời đọc chưa vừa thời lượng/);
+      const beforeSpacing=voiceRequests;
+      const shortened=await call("voice",{...project,duration:10});
+      assert.equal(shortened.voiceDurationMs,voiced.voiceDurationMs);
+      assert.equal(shortened.duration,voiced.voiceDurationMs/1000);
+      assert.equal(voiceRequests,beforeSpacing);
       await call("saveSettings",{openaiKey:"offline-test-only",elevenKey:"offline-test-only",voiceId:"offline-voice",voiceModel:"eleven_multilingual_v2",model:"offline-model"});
       const longText="Xin chào HBG. Đây là lời đọc được cân theo thời lượng.";
-      const expanded = await call("voice",{...project,duration:10,beats:[{...project.beats[0],voice:longText,durationMs:10000}]});
-      assert.equal(expanded.voiceDurationMs,9800);
+      const expanded=await call("voice",{...project,beats:[{...project.beats[0],voice:longText}],scenePlan:[{name:"A",voice:longText,seconds:5,codes:"SC05",visuals:"test"}],planChat:{turns:[{request:"test",reply:"test"}]}});
+      assert.deepEqual(fs.readFileSync(expanded.voicePath),fs.readFileSync(longAudio));
       assert.equal(expanded.beats[0].voice,longText);
-      const shortened = await call("voice",project);
-      assert.equal(shortened.voiceDurationMs,4800);
+      assert.equal(expanded.scenePlan[0].seconds,expanded.voiceDurationMs/1000);
+      assert.ok(Math.abs(expanded.voiceDurationMs-9000)<100);
       assert.equal(rewriteRequests,0);
+      console.log("PASS: original audio unchanged, cuts shrink or grow without rewriting");
       const withoutMusic = await window.webContents.executeJavaScript(
         `window.studio.render(${JSON.stringify({ ...shortened, musicEnabled: false })})`,
       );
       assert.ok(fs.statSync(withoutMusic.output).size > 1000);
       console.log(
-        "PASS: narration duration validation, tempo/timestamp fit, voice-only mix, outro audio isolation",
+        "PASS: narration duration validation, original voice timing, voice-only mix, outro audio isolation",
       );
       await call("deleteProject", project.id);
       assert.ok((await call("footageStock")).find(r=>r.asset.path===image).uses.some(u=>u.projectId===project.id && u.format==="MP4"));

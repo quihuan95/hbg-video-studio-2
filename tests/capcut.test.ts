@@ -73,6 +73,8 @@ test("Scene styling and HBG end layers stay separate from subtitles", () => {
   assert.equal(content.text,"Gala Dinner\nMột đêm Gala trong khán phòng\nhay ngoài trời lung linh?");
   assert.equal(JSON.parse(caption.content).text,"Subtitle");
   assert.equal(title.background_alpha,1);
+  assert.equal(title.background_color,"#023586");
+  assert.equal(title.background_round_radius,0);
   assert.deepEqual([title.background_width,title.background_height,title.background_horizontal_offset,title.background_vertical_offset],[0.14,0.14,0,0]);
   const first = (name:string) => d.tracks.find((track:any) => track.name === name).segments[0];
   assert.equal(first("Subtitles").clip.alpha,1);
@@ -119,4 +121,32 @@ test("CapCut transitions stay on replaceable placeholders without baked overlays
  assert.equal(clips[1].common_keyframes[0].keyframe_list.at(-1).values[0],1.08);
  assert.equal(clips[3].common_keyframes[0].property_type,"KFTypeAlpha");
  assert.equal(clips[3].common_keyframes[0].keyframe_list[0].values[0],0);
+});
+
+test("old plans and raw CapCut exports keep ENG SUB out of scene titles",()=>{
+  const p=createProject();
+  p.duration=5;
+  p.assets=[{id:"a",name:"a",path:"a.mp4",kind:"video",durationMs:5000,width:1080,height:1920}];
+  const title="CÂN BẰNG HOẠT ĐỘNG CHUNG VÀ RIÊNG";
+  p.scenePlan=[{name:"Tour",visuals:"",codes:"TR09",voice:"",seconds:5,onScreen:title+"\nENG SUB: Alongside group activities,\nthe itinerary should allow time."}];
+  p.beats=[{id:"b",assetId:"a",durationMs:5000,sourceInMs:0,voice:"",caption:"Original timed subtitle",overlay:"",planSegment:"Tour"}];
+  assert.equal(projectSchema.parse(p).scenePlan?.[0].onScreen,title);
+  const draft=capcutTimeline({},p,new Map([["a.mp4","a.mp4"]]));
+  const [caption,heading]=draft.materials.texts;
+  assert.equal(JSON.parse(heading.content).text.replace(/\n/g," "),title);
+  assert.equal(JSON.parse(caption.content).text,"Original timed subtitle");
+  for(const [input,expected] of [["English subtitles: A long translation",""],["GALA DINNER\nINDOOR VS OUTDOOR","GALA DINNER\nINDOOR VS OUTDOOR"],["Du lịch | phụ đề tiếng Anh: Travel","Du lịch"]]){
+    p.scenePlan[0].onScreen=input;
+    assert.equal(projectSchema.parse(p).scenePlan?.[0].onScreen,expected);
+  }
+});
+
+import {publication} from "../shared/publication";
+test("post title and description follow voice and highlights without subtitle labels",()=>{
+  const p=createProject();
+  p.scenePlan=[{name:"Hook",codes:"TR01",seconds:6,voice:"Company Trip: đi đâu? Tham quan cùng đoàn.",visuals:"",onScreen:"ĐI ĐÂU?\nENG SUB: Where?"}];
+  assert.equal(publication(p).title,"Company Trip · ĐI ĐÂU?");
+  assert.match(publication(p).description,/Tham quan cùng đoàn/);
+  p.postTitle="Tiêu đề riêng";p.postDescription="Lời giới thiệu";
+  assert.deepEqual(publication(projectSchema.parse(p)),{title:p.postTitle,description:p.postDescription});
 });

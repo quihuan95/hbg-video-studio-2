@@ -3,9 +3,9 @@ import { ShotVideo } from "./ShotVideo";
 import React, { useEffect, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import type { Project, StudioApi } from "../shared/types";
-import { matchingLabels, sceneLabels, usableForScript, optionsSchema, type AnalyzerSnapshot, type Shot } from "../shared/analyzer";
+import { projectShots as selectProjectShots, matchingLabels, sceneLabels, usableForScript, optionsSchema, type AnalyzerSnapshot, type Shot } from "../shared/analyzer";
 
-export function FootageAnalyzer({ api, project, busy, library }: { library: SceneDefinition[]; api?: StudioApi; project: Project; busy: boolean }) {
+export function FootageAnalyzer({ api, project, busy, library, onBackToChat }: { onBackToChat?:()=>void; library: SceneDefinition[]; api?: StudioApi; project: Project; busy: boolean }) {
   const legacy = project.scenePlan?.length ? undefined : project.sceneGuide;
   const guide = legacy || analysisGuide(library,usesTour(project));
   const [data, setData] = useState<AnalyzerSnapshot>();
@@ -26,11 +26,11 @@ export function FootageAnalyzer({ api, project, busy, library }: { library: Scen
   async function run(id?: string) {
     if (!api) return;
     setRunning(true); setMessage("");
-    try { setData(await api.analyzerRun(project, options, id)); }
+    try { const result=await api.analyzerRun(project, options, id); setData(result); setMessage(result.summary||"Đã cập nhật footage."); }
     catch (e) { setMessage((e as Error).message); }
     finally { setRunning(false); refresh(); }
   }
-  const projectShots = data?.shots.filter(s => project.assets.some(a => a.path === s.file)) || [];
+  const projectShots = selectProjectShots(project.assets,data?.shots??[]);
   const shots = projectShots.filter(s => (!label || matchingLabels(guide, s).includes(label)) && (!query || (s.file + JSON.stringify(s.semantic || {})).toLocaleLowerCase().includes(query.toLocaleLowerCase()))) || [];
   return <section className="card" style={{ marginBottom: 20 }}>
     <div className="footage-library-heading">
@@ -43,6 +43,10 @@ export function FootageAnalyzer({ api, project, busy, library }: { library: Scen
       </div>
       <button className="primary" disabled={running || busy || !project.assets.length} onClick={() => run()}>{running ? "Đang phân tích…" : "Phân tích footage"}</button>
     </div>
+    {onBackToChat && <div className="analysis-guide">
+      <span>{projectShots.filter(usableForScript).length} đoạn đạt yêu cầu chất lượng. Chỉ đoạn chưa lưu mới cần dùng OpenAI. Yêu cầu sửa kịch bản vẫn được giữ.</span>
+      <button type="button" className="secondary" disabled={running} onClick={onBackToChat}>Quay lại yêu cầu</button>
+    </div>}
     {running && <div className="analyzer-controls">
       <button className="analyzer-pause" onClick={() => api?.analyzerControl("pause").then(() => setMessage("Tạm dừng sau bước hiện tại."))}><Pause size={16} />Tạm dừng</button>
       <button className="analyzer-resume" onClick={() => api?.analyzerControl("resume")}><Play size={16} />Tiếp tục</button>
@@ -91,7 +95,7 @@ export function FootageAnalyzer({ api, project, busy, library }: { library: Scen
               refresh();
             } catch(e){setMessage((e as Error).message);} finally {setConfirming(undefined);}
           }}>{confirming===s.id ? "Đang lưu…" : s.verified ? "✓ Đã xác nhận" : "✓ Xác nhận"}</button>
-          <button className="shot-action-reanalyze" disabled={running || busy || !!confirming} onClick={() => run(s.id)}>↻ Phân tích lại</button>
+          <button className="shot-action-reanalyze" disabled={running || busy || !!confirming} onClick={() => {if(window.confirm("Gửi lại hình của riêng đoạn này lên OpenAI? Có thể phát sinh phí."))void run(s.id);}}>↻ Phân tích lại (API)</button>
         </div>
         </div>
       </section>

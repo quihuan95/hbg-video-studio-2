@@ -34,3 +34,12 @@ test("reuse rules survive backup and importing older settings", () => {
   assert.deepEqual(importConfig(JSON.stringify(exportConfig(local, false)), settings).reuse, reuse);
   assert.deepEqual(importConfig(JSON.stringify(exportConfig(settings, false)), local).reuse, reuse);
 });
+
+import {readCloudSettings} from "../electron/config";
+test("cloud JSON only changes supplied public settings and accepts a public backup",()=>{
+  const local={...settings,reuse:{genre:"Gala",reuseDays:17,reuseVideos:2,reuseWholeFile:true}};
+  assert.deepEqual(readCloudSettings('{“model”:“new”,“reuse”:{“reuseDays”:5}}',local),{...local,model:"new",reuse:{...local.reuse,reuseDays:5}});
+  assert.deepEqual(readCloudSettings(JSON.stringify(exportConfig(settings,false)),local),local);
+  for(const raw of ["", "{}", "{", '{"reuse":{"reuseDays":-1}}','{"admin":1}',JSON.stringify(exportConfig(settings,true))])
+    assert.throws(()=>readCloudSettings(raw,local),e=>e instanceof Error&&!e.message.includes(settings.openaiKey));
+});

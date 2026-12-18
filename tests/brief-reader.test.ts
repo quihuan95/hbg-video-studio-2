@@ -78,7 +78,7 @@ test("script timestamps take priority over the previous target and count outro o
   assert.deepEqual(plan.proposal?.rows.map(r=>r.seconds),[5,11]);
 });
 
-import {restoreSheet,sheetPlan,repairSheetText} from "../shared/sheet-plan";
+import {restoreSheet,sheetPlan,sheetPaths,repairSheetText} from "../shared/sheet-plan";
 test("restore old Google Sheets Vietnamese and read quoted multiline script without changing cuts",()=>{
   const text='Đà Lạt • 9:16\nSTT\tTimeline – thời gian dựng\tPhân đoạn\tHình ảnh / Source đề xuất\tVOICE OVER – lời đọc\tText on-screen\tNHÓM PHÂN CẢNH\tSOURCE\n01\t00–08s\tMở đầu\tĐồi thông\t"Chào, ""Đà Lạt"""\tTHƯ GIÃN\tTR01\t"ghi chú\nnguồn"\n02\t08–18s\tTrải nghiệm\tCà phê\tLời Việt\tĐI CHẬM\tTR08/TR10';
   const old=Buffer.from(text,"utf8").toString("latin1");
@@ -93,4 +93,15 @@ test("restore old Google Sheets Vietnamese and read quoted multiline script with
   assert.equal(proposal?.rows[1].codes,"TR08/TR10");
   assert.throws(()=>sheetPlan(text.replace("08–18","09–18"),p,defaultLibrary),/timeline/);
   assert.throws(()=>sheetPlan(text.replace("TR01","TR99"),p,defaultLibrary),/TR99/);
+});
+
+test("Timecode script without codes, bilingual text, footage and publication footer",()=>{
+  const text='9:16\n\tSTT\tTIMECODE\tPHÂN ĐOẠN\tVOICE-OVER (VI)\tHIGHLIGHT TEXT\tENG SUB\tHÌNH ẢNH / SOURCE\tSOURCE – SỰ KIỆN\n\t01\t00–05s\tHook\tLời Việt\t"CÙNG MENU\nKHÁC GIÁ"\tSame menu?\tQuầy tiệc\t"X:\\Tiệc\\T1\n""X:\\Tiệc\\clip.MOV"""\n\tTHÔNG TIN ĐĂNG TẢI\n\tTikTok – Title\t\t\tTên video';
+  const proposal=sheetPlan(text,createProject(),defaultLibrary)!;
+  assert.equal(proposal.rows.length,1);
+  assert.equal(proposal.rows[0].caption,"Same menu?");
+  assert.equal(proposal.rows[0].voice,"Lời Việt");
+  assert.equal(proposal.rows[0].byDescription,true);
+  assert.match(proposal.rows[0].onScreen!,/KHÁC GIÁ/);
+  assert.deepEqual(sheetPaths(text),["X:\\Tiệc\\T1","X:\\Tiệc\\clip.MOV"]);
 });
