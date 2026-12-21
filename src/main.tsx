@@ -1,5 +1,5 @@
 import {AppUpdates} from "./AppUpdates";
-import {editNarration,narrationGroups,removePicture} from "../shared/narration";
+import {editNarration,narrationGroups,removePicture,timedSubtitleGroup} from "../shared/narration";
 import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
@@ -985,11 +985,29 @@ function App() {
                                 <textarea rows={3} value={speech[i].voice}
                                   onChange={e=>update({beats:editNarration(project.beats,speech[i],"voice",e.target.value)})}/>
                               </label>
-                              {hasVoice && speech[i].caption && <label>
-                                Phụ đề tiếng Anh
-                                <textarea rows={3} value={speech[i].caption}
-                                  onChange={e=>update({beats:editNarration(project.beats,speech[i],"caption",e.target.value)})}/>
-                              </label>}
+                              {hasVoice && speech[i].i===i && (() => {
+                                const group=speech[i];
+                                const index=groups.indexOf(group);
+                                const subtitle=timedSubtitleGroup(project,index,group);
+                                if(!subtitle?.cues.length)return group.caption && <label>Phụ đề tiếng Anh
+                                  <textarea rows={3} value={group.caption}
+                                    onChange={e=>update({beats:editNarration(project.beats,group,"caption",e.target.value)})}/>
+                                </label>;
+                                return <div className="timed-subtitles">
+                                  <strong>Phụ đề tiếng Anh</strong>
+                                  {subtitle.cues.map((cue,j)=><label key={j}>
+                                    Phụ đề {j+1} · {(cue.startMs/1000).toFixed(2)}–{(cue.endMs/1000).toFixed(2)} giây
+                                    <textarea rows={2} maxLength={2000} value={cue.text} onChange={e=>{
+                                      const timing=project.englishSubtitles!;
+                                      const cues=subtitle.cues.map((item,k)=>k===j?{...item,text:e.target.value}:item);
+                                      update({
+                                        englishSubtitles:{...timing,groups:timing.groups.map(item=>item===subtitle?{...item,cues}:item)},
+                                        beats:editNarration(project.beats,group,"caption",cues.map(item=>item.text).join(" ").slice(0,20000)),
+                                      });
+                                    }}/>
+                                  </label>)}
+                                </div>;
+                              })()}
                             </div>
                                 </div>
                               </div>

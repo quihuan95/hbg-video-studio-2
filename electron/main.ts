@@ -826,7 +826,7 @@ async function translateCaptions(p: Project, indices?:number[]): Promise<Project
     throw new Error("Số đoạn phụ đề dịch không khớp lời Việt. Bản thu đã được lưu, hãy thử dịch lại.");
   const updated = selected.map(({group,index,cues},j)=>{
     const lines = captions[j].map(line=>line.replace(/\s+/g," "));
-    const caption = lines.join("\n");
+    const caption = lines.join(" ");
     if (caption.length>20000) throw new Error("Phụ đề vượt giới hạn độ dài.");
     p.beats=editNarration(p.beats,group,"caption",caption);
     return {index,voice:group.voice.trim(),cues:cues.map((cue,i)=>({...cue,text:lines[i]}))};

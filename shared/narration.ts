@@ -25,17 +25,18 @@ export function recordingText(p:Project){
   return groups.map(g=>g.voice.trim()).join(" ");
 }
 
-// Keep the internal cut timings for editing, but publish the complete translation once.
+export function timedSubtitleGroup(p:Project, index:number, group:NarrationGroup) {
+  if (!p.voicePath || p.voiceSignature !== voiceSignature(p) ||
+      p.englishSubtitles?.voicePath !== p.voicePath) return;
+  return p.englishSubtitles.groups.find(entry=>entry.index===index && entry.voice===group.voice.trim());
+}
+
 export function narrationCues(p:Project){
   const aligned=p.captionCues?.length===p.beats.length && (!p.voicePath || p.voiceSignature===voiceSignature(p));
   const cuts=timeline(p);
-  const translated = aligned && p.voicePath && p.englishSubtitles?.voicePath === p.voicePath
-    ? p.englishSubtitles.groups : [];
   return narrationGroups(p.beats).flatMap((g,index)=>{
-    const chunks = translated.find(entry => entry.index === index && entry.voice === g.voice.trim())?.cues;
-    const lines = g.caption.split(/\r?\n/).map(line => line.trim());
-    if (chunks?.length && chunks.length === lines.length)
-      return chunks.map((cue,i)=>({...cue,text:lines[i]}));
+    const chunks = timedSubtitleGroup(p,index,g)?.cues;
+    if (chunks?.length) return chunks.filter(cue=>cue.text.trim());
     return [{
     startMs:aligned?p.captionCues![g.i].startMs:cuts[g.i].timelineInMs,
     endMs:aligned?p.captionCues![g.last].endMs:cuts[g.last].timelineOutMs,

@@ -1,9 +1,24 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {capcutTimeline} from "../electron/capcut-timeline";
-import {createProject} from "../shared/types";
+import {createProject,voiceSignature} from "../shared/types";
 import {textSafeZone} from "../shared/framing";
 import {projectSchema} from "../electron/validation";
+test("CapCut makes separate text clips with their own voice timestamps within one scene",()=>{
+ const p=createProject();p.duration=5;
+ p.assets=[{id:"a",name:"a",path:"a.mp4",kind:"video",durationMs:5000,width:1080,height:1920}];
+ p.beats=[{id:"b",assetId:"a",durationMs:5000,sourceInMs:0,voice:"Xin chào. Bắt đầu nhé.",caption:"Hello. Let's start.",overlay:""}];
+ p.voicePath="voice.mp3";p.voiceSignature=voiceSignature(p);p.voiceDurationMs=4600;
+ p.captionCues=[{startMs:200,endMs:4600,text:p.beats[0].caption}];
+ p.englishSubtitles={voicePath:p.voicePath,groups:[{index:0,voice:p.beats[0].voice,cues:[
+  {startMs:200,endMs:1200,text:"Hello."},{startMs:1750,endMs:4600,text:"Let's start."}
+ ]}]};
+ const d=capcutTimeline({},p,new Map([["a.mp4","copied.mp4"],["voice.mp3","copied.mp3"]]));
+ const captions=d.tracks.find((track:{name:string})=>track.name==="Subtitles");
+ assert.deepEqual(captions.segments.map((segment:{target_timerange:unknown})=>segment.target_timerange),
+  [{start:200000,duration:1000000},{start:1750000,duration:2850000}]);
+ assert.notEqual(captions.segments[0].material_id,captions.segments[1].material_id);
+});
 test("CapCut exports source cuts and editable Unicode captions without rendered MP4",()=>{
  const p=createProject();p.duration=5;p.musicEnabled=false;
  p.assets=[{id:"a",name:"a",path:"a.mp4",kind:"video",durationMs:10000,width:1920,height:1080}];

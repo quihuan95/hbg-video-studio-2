@@ -23,10 +23,11 @@ test("English subtitles use each Vietnamese phrase's voice timing within a scene
   } });
   assert.deepEqual(phrases[0].map(c=>c.text), ["Giá 1,5 triệu,", "đúng không?", "Chốt nhé."]);
   assert.equal(phrases[0][1].startMs, Math.round(starts[characters.indexOf("đ")]*1000));
-  p.beats[0].caption = "It costs 1.5 million,\nright?\nLet's go.";
+  const translated = ["It costs 1.5 million,", "right?", "Let's go."];
+  p.beats[0].caption = translated.join(" ");
   const exported = narrationCues({ ...voiceProject,
     captionCues: [{ startMs:0,endMs:3800,text:p.beats[0].caption },{startMs:4000,endMs:4500,text:"HBG"}],
-    englishSubtitles: {voicePath:"voice.mp3",groups:[{index:0,voice:p.beats[0].voice,cues:phrases[0]}]},
+    englishSubtitles: {voicePath:"voice.mp3",groups:[{index:0,voice:p.beats[0].voice,cues:phrases[0].map((cue,i)=>({...cue,text:translated[i]}))}]},
   });
   assert.deepEqual(exported.slice(0,3).map(c=>c.text), ["It costs 1.5 million,", "right?", "Let's go."]);
   assert.equal(exported[1].startMs, phrases[0][1].startMs);
