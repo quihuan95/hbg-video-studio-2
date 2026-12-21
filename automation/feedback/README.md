@@ -4,6 +4,23 @@ App Electron gửi phiếu đến dịch vụ HTTPS. Dịch vụ lưu phiếu tr
 
 Workflow chạy trong **một repo GitHub riêng tư**, còn PR nháp được mở ở `quihuan95/hbg-video-studio-2`. Báo cáo, ảnh và nội dung chat quy trình không xuất hiện trong mô tả PR công khai. Kiểm tra nội dung diff trước khi duyệt vì diff của nhánh PR công khai sẽ nhìn thấy được. Workflow nhận sửa file nguồn hoặc test dưới `src`, `electron`, `shared` và `tests`. Tác vụ cần đổi dependency, cấu hình build, thiết lập phát hành hoặc chính luồng tự động hóa cần được xử lý riêng.
 
+## Thử gửi báo cáo từ app trên cùng máy Windows
+
+1. Tạo bot riêng qua `/newbot` trong BotFather, tạo nhóm Telegram riêng và thêm bot. Trong nhóm gửi `/hbg_setup@ten_bot` từ tài khoản sẽ quản trị phiếu.
+2. Trong file `.env.feedback-local` đã được git bỏ qua, đặt `HBG_FEEDBACK_TELEGRAM_ONLY=1`, `HOST=127.0.0.1`, `PORT=8787`, `HBG_FEEDBACK_DATA=.local/feedback-telegram-test`, `HBG_TELEGRAM_BOT_TOKEN` và `HBG_FEEDBACK_CODE`. Dùng một mã gửi ngẫu nhiên dài ít nhất 24 ký tự. Thêm hai dòng `HBG_TELEGRAM_CHAT_ID=` và `HBG_TELEGRAM_ADMINS=` để trống nếu chưa biết ID.
+3. Sau khi đã gửi lệnh trong nhóm, chạy `node --env-file=.env.feedback-local automation/feedback/discover-telegram.mjs .env.feedback-local` để lưu ID nhóm và ID người gửi lệnh. Giữ chế độ riêng tư mặc định của bot.
+4. Chạy `node --env-file=.env.feedback-local automation/feedback/server.mjs`. Mở bản app đã build với `HBG_FEEDBACK_URL=http://127.0.0.1:8787` và nhập mã `HBG_FEEDBACK_CODE` khi gửi phiếu thử. Chế độ cục bộ gửi được phiếu và ảnh tới Telegram. Tính năng giao Codex dùng cấu hình đầy đủ ở phần dưới.
+
+## Gửi yêu cầu trực tiếp từ Telegram
+
+Trong đúng nhóm đã cấu hình, người dùng có ID trong `HBG_TELEGRAM_ADMINS` gắn thẻ `@hbg_feedback_bot` trong tin nhắn hoặc chú thích ảnh. Bot trả mã phiếu dưới tin gốc. Một album được lưu thành một phiếu, và Reply có thể kèm tin được trích dẫn làm bối cảnh. Ảnh Telegram được lưu dưới dạng mã tệp Telegram. Workflow hiện nhận phần chữ và số lượng ảnh. Tác vụ sửa mã cần một lượt giao phiếu riêng và config đầy đủ.
+
+Để Telegram chuyển các tin gắn thẻ thường, dùng `/setprivacy` trong BotFather, chọn **Disable** rồi xóa và thêm lại bot như thành viên thường của nhóm. Nếu nhóm vẫn bật Privacy Mode, dùng lệnh gắn tên bot, chẳng hạn `/dexuat@hbg_feedback_bot Thay logo`. Bot chỉ tạo phiếu từ nhóm và người gửi đã cấu hình.
+
+### Hàng chờ trên máy này
+
+Đặt thêm `HBG_FEEDBACK_LOCAL_QUEUE=1` để hiện nút giao việc và lưu trạng thái `queued`. Đây là hàng chờ do một phiên Codex có người điều phối nhận việc. Bấm nút trong Telegram chưa tự mở phiên Codex. Người điều phối xem hàng chờ bằng `node --env-file=.env.feedback-local automation/feedback/local-queue.mjs list`, nhận phiếu bằng `start MÃ_PHIẾU`, rồi ghi nhận PR bằng `pr MÃ_PHIẾU URL_PR`. Bot trả link PR trong nhóm. Muốn tự chạy từ nút giao việc, dùng workflow riêng tư và các thông tin triển khai bên dưới.
+
 ## Cài dịch vụ và bot
 
 1. Dùng BotFather tạo bot riêng, thêm bot vào nhóm Telegram riêng và gửi một tin lệnh cho bot trong nhóm. Lấy `chat.id` và `from.id` qua `getUpdates` trong phiên quản trị riêng. Dịch vụ dùng long polling, nên bot này cần dành riêng cho dịch vụ và bỏ webhook cũ nếu có.

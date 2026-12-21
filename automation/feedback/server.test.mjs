@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createFeedbackService, validateReport } from "./server.mjs";
+import { createFeedbackService, loadConfig, validateReport } from "./server.mjs";
 
 const id = "9c746865-a04f-4629-9598-13f907d3353b";
 const report = { id, kind: "bug", title: "Lỗi xuất CapCut", description: "Bấm xuất khi chưa chọn thư mục.",
@@ -12,6 +12,82 @@ test("forms accept bounded PNG and reject a mislabeled attachment", () => {
   const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQeUAAAAASUVORK5CYII=";
   assert.equal(validateReport({ ...report, image: { type: "image/png", data } }).image.data, data);
   assert.throws(() => validateReport({ ...report, image: { type: "image/jpeg", data } }), /400/);
+});
+
+test("local Telegram test sends reports without GitHub credentials or an assignment button", async t => {
+  const config = loadConfig({ HBG_FEEDBACK_TELEGRAM_ONLY: "1", HBG_FEEDBACK_CODE: "test-only-report-code-000000",
+    HBG_TELEGRAM_BOT_TOKEN: "123:sample", HBG_TELEGRAM_CHAT_ID: "-42", HBG_TELEGRAM_ADMINS: "7" });
+  const db = new DatabaseSync(":memory:");
+  const notifications = [];
+  const service = createFeedbackService(config, db, async (url, options) => {
+    assert.match(url, /\/sendMessage$/);
+    notifications.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: { message_id: 7 } });
+  });
+  service.server.listen(0, "127.0.0.1");
+  await once(service.server, "listening");
+  t.after(() => { service.server.close(); db.close(); });
+  const root = `http://127.0.0.1:${service.server.address().port}`;
+  const headers = { Authorization: `Bearer ${config.reportCode}`, "Content-Type": "application/json" };
+  assert.equal((await fetch(`${root}/reports`, { method: "POST", headers, body: JSON.stringify(report) })).status, 202);
+  assert.equal((await fetch(`${root}/internal/reports/${id}/claim`, { method: "POST", headers, body: "{}" })).status, 404);
+  await service.tick();
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].chat_id, "-42");
+  assert.ok(notifications[0].text.includes(report.title));
+  assert.equal(notifications[0].reply_markup, undefined);
+});
+
+test("Telegram mentions and photo captions create one receipt per request and ignore untagged chat", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sent = [];
+  const botName = "hbg_feedback_bot";
+  const tag = `@${botName}`;
+  const base = { chat: { id: -42 }, from: { id: 7 } };
+  const photo = (message_id, file_id, more = {}) => ({ ...base, message_id, media_group_id: "7000", photo: [{ file_id }], ...more });
+  const tagged = { ...base, message_id: 13, text: `🎬 ${tag} Thay logo`,
+    entities: [{ type: "mention", offset: 3, length: tag.length }],
+    reply_to_message: { message_id: 12, text: "Logo khu vực góc trên." } };
+  const caption = `${tag} Dùng hai ảnh này`;
+  const albumTagged = photo(16, "photo-tagged", { caption,
+    caption_entities: [{ type: "mention", offset: 0, length: tag.length }] });
+  const first = [
+    { ...base, message_id: 10, text: "Hỏi chuyện trong nhóm" },
+    { ...tagged, chat: { id: -50 } },
+    { ...tagged, from: { id: 99 } },
+    tagged,
+    tagged,
+    photo(15, "photo-before"),
+    albumTagged,
+  ];
+  const second = [photo(17, "photo-after"), albumTagged];
+  let polls = 0;
+  const config = { telegramOnly: true, reportCode: "unused", telegramToken: "test", chatId: "-42", admins: new Set(["7"]) };
+  const service = createFeedbackService(config, db, async (url, options) => {
+    const method = url.split("/").at(-1);
+    if (method === "getMe") return Response.json({ ok: true, result: { username: botName } });
+    if (method === "getUpdates") {
+      const messages = polls++ ? second : first;
+      return Response.json({ok: true, result: messages.map((message, index) => ({update_id: polls * 20 + index, message}))});
+    }
+    assert.equal(method, "sendMessage");
+    sent.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: { message_id: 40 + sent.length } });
+  });
+  await service.poll();
+  await service.tick();
+  await service.poll();
+  await service.tick();
+  assert.deepEqual(sent.map(message => message.reply_parameters.message_id).sort(), [13, 16]);
+  assert.ok(sent.every(message => /^Đã tiếp nhận phiếu #[a-f0-9]{8}\.$/.test(message.text)));
+  const detail = db.prepare("SELECT body FROM reports JOIN telegram_reports ON id=report_id WHERE source_message=13").get();
+  const body = JSON.parse(detail.body);
+  assert.equal(body.context, "Logo khu vực góc trên.");
+  assert.match(body.description, /Thay logo/);
+  assert.doesNotMatch(body.description, /@hbg_feedback_bot/);
+  assert.deepEqual(db.prepare("SELECT file_id FROM telegram_images ORDER BY file_id").all().map(row => row.file_id),
+    ["photo-after", "photo-before", "photo-tagged"]);
 });
 
 test("report, authorized assignment, private runner claim, and draft PR notification", async t => {

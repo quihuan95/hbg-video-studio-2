@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { parseTelegramIntake, telegramImage } from "./telegram-intake.mjs";
 
 const targetRepo = "quihuan95/hbg-video-studio-2";
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -19,14 +20,20 @@ function required(env, name, pattern) {
 
 export function loadConfig(env) {
   const reportCode = required(env, "HBG_FEEDBACK_CODE", /^[\w-]{24,200}$/);
+  const common = {
+    reportCode,
+    telegramToken: required(env, "HBG_TELEGRAM_BOT_TOKEN", /^\d+:[\w-]+$/),
+    chatId: required(env, "HBG_TELEGRAM_CHAT_ID", /^-?\d+$/),
+    admins: new Set(required(env, "HBG_TELEGRAM_ADMINS", /^\d+(?:\s*,\s*\d+)*$/).split(/\s*,\s*/)),
+  };
+  if (env.HBG_FEEDBACK_TELEGRAM_ONLY === "1") {
+    return { ...common, telegramOnly: true, localQueue: env.HBG_FEEDBACK_LOCAL_QUEUE === "1" };
+  }
   const runnerCode = required(env, "HBG_FEEDBACK_RUNNER_CODE", /^[\w-]{32,200}$/);
   if (reportCode === runnerCode) throw new Error("Use separate codes for reports and runners");
   const repo = required(env, "HBG_AUTOMATION_REPO", repoName);
   if (repo.toLowerCase() === targetRepo) throw new Error("Use a separate private automation repository");
-  return { reportCode, runnerCode, repo,
-    telegramToken: required(env, "HBG_TELEGRAM_BOT_TOKEN", /^\d+:[\w-]+$/),
-    chatId: required(env, "HBG_TELEGRAM_CHAT_ID", /^-?\d+$/),
-    admins: new Set(required(env, "HBG_TELEGRAM_ADMINS", /^\d+(?:\s*,\s*\d+)*$/).split(/\s*,\s*/)),
+  return { ...common, runnerCode, repo,
     githubToken: required(env, "HBG_GITHUB_DISPATCH_TOKEN", /^github_pat_[\w]+$/),
   };
 }
@@ -90,8 +97,15 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       created INTEGER NOT NULL, changed INTEGER NOT NULL, state TEXT NOT NULL, notified TEXT,
       message INTEGER, note TEXT NOT NULL DEFAULT '', run TEXT, pr TEXT);
     CREATE TABLE IF NOT EXISTS telegram_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), offset INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_reports (report_id TEXT PRIMARY KEY, source_key TEXT UNIQUE NOT NULL,
+      chat TEXT NOT NULL, author TEXT NOT NULL, source_message INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_images (report_id TEXT NOT NULL, file_id TEXT NOT NULL,
+      mime_type TEXT NOT NULL, PRIMARY KEY (report_id, file_id));
     INSERT OR IGNORE INTO telegram_cursor VALUES (1, 0);`);
   const get = id => db.prepare("SELECT * FROM reports WHERE id=?").get(id);
+  const canAssign = !config.telegramOnly || config.localQueue;
+  let botUsername;
+  const pendingAlbums = new Map();
   function respond(res, status, body) {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(body));
@@ -104,7 +118,8 @@ export function createFeedbackService(config, db, fetcher = fetch) {
         authorize(req, config.reportCode);
         const { image, ...report } = validateReport(await jsonBody(req, 3 * 1024 * 1024));
         if (!get(report.id)) {
-          const count = db.prepare("SELECT count(*) AS n FROM reports WHERE created > ?").get(now() - 300).n;
+          const count = db.prepare(`SELECT count(*) AS n FROM reports WHERE created > ?
+            AND NOT EXISTS (SELECT 1 FROM telegram_reports WHERE report_id=reports.id)`).get(now() - 300).n;
           if (count >= 20) throw new HttpError(429);
           db.prepare("INSERT INTO reports (id, body, image, created, changed, state) VALUES (?, ?, ?, ?, ?, 'new')")
             .run(report.id, JSON.stringify(report), image ? JSON.stringify(image) : null, now(), now());
@@ -113,7 +128,7 @@ export function createFeedbackService(config, db, fetcher = fetch) {
         return;
       }
       const route = /^\/internal\/reports\/([\da-f-]+)\/(claim|complete)$/.exec(req.url || "");
-      if (!route || !uuid.test(route[1])) throw new HttpError(404);
+      if (config.telegramOnly || !route || !uuid.test(route[1])) throw new HttpError(404);
       authorize(req, config.runnerCode);
       const body = await jsonBody(req, 4096);
       const run = text(body?.run, 1, 32);
@@ -123,7 +138,8 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       if (route[2] === "claim") {
         if (report.state !== "dispatching" && !(report.state === "running" && report.run === run)) throw new HttpError(409);
         db.prepare("UPDATE reports SET state='running', run=?, changed=? WHERE id=?").run(run, now(), report.id);
-        respond(res, 200, { ...JSON.parse(report.body), note: report.note });
+        const { n: telegramImageCount } = db.prepare("SELECT count(*) AS n FROM telegram_images WHERE report_id=?").get(report.id);
+        respond(res, 200, { ...JSON.parse(report.body), note: report.note, telegramImageCount });
         return;
       }
       const { result, pr } = body;
@@ -153,31 +169,90 @@ export function createFeedbackService(config, db, fetcher = fetch) {
   const keyboard = (id, label) => ({ inline_keyboard: [[{ text: label, callback_data: `assign:${id}` }]] });
   const send = (text, extra) => telegram("sendMessage", { chat_id: config.chatId, text, ...extra });
   function canManage(message, sender) {
-    return String(message?.chat?.id) === config.chatId && config.admins.has(String(sender?.id));
+    return String(message?.chat?.id) === config.chatId && !sender?.is_bot && config.admins.has(String(sender?.id));
+  }
+
+  function saveImages(id, images) {
+    const insert = db.prepare("INSERT OR IGNORE INTO telegram_images VALUES (?, ?, ?)");
+    for (const image of images) insert.run(id, image.fileId, image.type);
+  }
+
+  function acceptTelegramReport(message) {
+    if (!botUsername || !canManage(message, message.from) || !Number.isSafeInteger(message.message_id)) return false;
+    const author = String(message.from.id);
+    const group = typeof message.media_group_id === "string" && /^\d{1,32}$/.test(message.media_group_id) ? message.media_group_id : undefined;
+    const key = `${config.chatId}:${group ? `album:${group}` : `message:${message.message_id}`}`;
+    const existing = db.prepare("SELECT * FROM telegram_reports WHERE source_key=?").get(key);
+    const intake = parseTelegramIntake(message, botUsername);
+    const image = telegramImage(message);
+    if (existing) {
+      if (existing.author === author && image) saveImages(existing.report_id, [image]);
+      return true;
+    }
+    for (const [album, entry] of pendingAlbums) {
+      if (entry.expires < now()) pendingAlbums.delete(album);
+    }
+    if (!intake) {
+      if (group && image) {
+        const albumKey = `${key}:${author}`;
+        const pending = pendingAlbums.get(albumKey) ?? { expires: now() + 120, images: [] };
+        if (pending.images.length < 10 && (pendingAlbums.has(albumKey) || pendingAlbums.size < 50)) {
+          pending.images.push(image);
+          pendingAlbums.set(albumKey, pending);
+        }
+      }
+      return false;
+    }
+
+    const id = randomUUID();
+    const { images, ...body } = intake;
+    const albumKey = `${key}:${author}`;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare("INSERT INTO reports (id, body, created, changed, state) VALUES (?, ?, ?, ?, 'new')")
+        .run(id, JSON.stringify({ id, source: "telegram", ...body }), now(), now());
+      db.prepare("INSERT INTO telegram_reports VALUES (?, ?, ?, ?, ?)").run(id, key, config.chatId, author, message.message_id);
+      saveImages(id, [...(pendingAlbums.get(albumKey)?.images ?? []), ...images]);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    pendingAlbums.delete(albumKey);
+    return true;
   }
 
   async function processUpdate(update) {
     const callback = update.callback_query;
     if (callback) {
+      if (!canAssign) return;
       const id = /^assign:([\da-f-]+)$/.exec(callback.data || "")?.[1];
       const report = id && canManage(callback.message, callback.from) ? get(id) : undefined;
       let answer = "Bạn không có quyền giao phiếu này.";
       if (report) {
         const result = db.prepare(`UPDATE reports SET state='queued', run=NULL, pr=NULL, notified=NULL, changed=?
           WHERE id=? AND state IN ('new', 'failed', 'no-change') AND message IS NOT NULL`).run(now(), report.id);
-        answer = result.changes ? "Đã giao Codex xử lý." : "Phiếu đã được giao hoặc đã có PR.";
+        answer = result.changes
+          ? config.localQueue ? "Đã xếp phiếu vào hàng chờ Codex trên máy này." : "Đã giao Codex xử lý."
+          : "Phiếu đã được giao hoặc đã có PR.";
       }
       await telegram("answerCallbackQuery", { callback_query_id: callback.id, text: answer }).catch(() => {});
       return;
     }
     const message = update.message;
-    if (message?.reply_to_message && typeof message.text === "string" && canManage(message, message.from)) {
+    if (!message || acceptTelegramReport(message)) return;
+    if (canAssign && message.reply_to_message && typeof message.text === "string" && canManage(message, message.from)) {
       db.prepare(`UPDATE reports SET note=? WHERE message=? AND state IN ('new', 'failed', 'no-change')`)
         .run(message.text.trim().slice(0, 1500), message.reply_to_message.message_id);
     }
   }
 
   async function poll() {
+    if (!botUsername) {
+      const bot = await telegram("getMe", {});
+      if (!/^[\w]+$/.test(bot?.username ?? "")) throw new Error("Telegram bot username is unavailable");
+      botUsername = bot.username;
+    }
     const { offset } = db.prepare("SELECT offset FROM telegram_cursor").get();
     const updates = await telegram("getUpdates", { offset, timeout: 20, allowed_updates: ["message", "callback_query"] });
     for (const update of updates) {
@@ -204,10 +279,17 @@ export function createFeedbackService(config, db, fetcher = fetch) {
 
   async function notify(report) {
     if (!report.message) {
-      const { kind, title, description, version, step, diagnostics } = JSON.parse(report.body);
-      const label = kind === "bug" ? "Báo lỗi" : "Đề xuất tính năng";
-      const result = await send([`#${short(report.id)} · ${label}`, title, `${version} · ${step}`, description, diagnostics].filter(Boolean).join("\n\n"),
-        { reply_markup: keyboard(report.id, "Giao Codex xử lý") });
+      const reply = db.prepare("SELECT chat, source_message FROM telegram_reports WHERE report_id=?").get(report.id);
+      const actions = canAssign ? { reply_markup: keyboard(report.id, "Giao Codex xử lý") } : {};
+      let result;
+      if (reply) {
+        result = await telegram("sendMessage", { chat_id: reply.chat, text: `Đã tiếp nhận phiếu #${short(report.id)}.`,
+          reply_parameters: { message_id: reply.source_message }, ...actions });
+      } else {
+        const { kind, title, description, version, step, diagnostics } = JSON.parse(report.body);
+        const label = kind === "bug" ? "Báo lỗi" : "Đề xuất tính năng";
+        result = await send([`#${short(report.id)} · ${label}`, title, `${version} · ${step}`, description, diagnostics].filter(Boolean).join("\n\n"), actions);
+      }
       db.prepare("UPDATE reports SET message=?, notified='new' WHERE id=?").run(result.message_id, report.id);
     } else if (report.image) {
       const image = JSON.parse(report.image);
@@ -217,12 +299,13 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       form.set("document", new Blob([Buffer.from(image.data, "base64")], {type: image.type}), image.type === "image/png" ? "report.png" : "report.jpg");
       await telegram("sendDocument", form, true);
       db.prepare("UPDATE reports SET image=NULL WHERE id=?").run(report.id);
-    } else if (terminal.has(report.state) && report.state !== report.notified) {
+    } else if (canAssign && terminal.has(report.state) && report.state !== report.notified) {
       const statuses = { pr: `PR nháp đã sẵn sàng để bạn duyệt.\n${report.pr}`,
-        failed: "Tác vụ chưa hoàn tất. Kiểm tra GitHub Actions trong repo tự động hóa riêng tư.",
-        "no-change": "Codex chưa tạo được bản sửa. Xem kết quả trong GitHub Actions hoặc trả lời phiếu gốc để bổ sung." };
+        failed: config.localQueue ? "Tác vụ cục bộ chưa hoàn tất. Có thể giao lại phiếu." : "Tác vụ chưa hoàn tất. Kiểm tra GitHub Actions trong repo tự động hóa riêng tư.",
+        "no-change": "Chưa có bản sửa cho phiếu này. Bạn có thể trả lời phiếu gốc để bổ sung." };
+      const source = db.prepare("SELECT source_message FROM telegram_reports WHERE report_id=?").get(report.id);
       await send(`#${short(report.id)} · ${statuses[report.state]}`, {
-        reply_parameters: {message_id: report.message, allow_sending_without_reply: true},
+        reply_parameters: {message_id: source?.source_message ?? report.message, allow_sending_without_reply: true},
         ...(report.state === "pr" ? {} : {reply_markup: keyboard(report.id, "Giao lại Codex")}),
       });
       db.prepare("UPDATE reports SET notified=? WHERE id=? AND state=?").run(report.state, report.id, report.state);
@@ -230,9 +313,11 @@ export function createFeedbackService(config, db, fetcher = fetch) {
   }
 
   async function tick() {
-    db.prepare("UPDATE reports SET state='failed', changed=? WHERE state IN ('dispatching','running') AND changed < ?")
-      .run(now(), now() - 3600);
-    const next = db.prepare("SELECT * FROM reports WHERE state='queued' ORDER BY changed LIMIT 1").get();
+    if (!config.telegramOnly) {
+      db.prepare("UPDATE reports SET state='failed', changed=? WHERE state IN ('dispatching','running') AND changed < ?")
+        .run(now(), now() - 3600);
+    }
+    const next = !config.telegramOnly && db.prepare("SELECT * FROM reports WHERE state='queued' ORDER BY changed LIMIT 1").get();
     if (next) {
       const ref = await checkAutomationRepo();
       db.prepare("UPDATE reports SET state='dispatching', changed=? WHERE id=?").run(now(), next.id);
@@ -248,7 +333,8 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       }
     }
     const pending = db.prepare(`SELECT * FROM reports WHERE message IS NULL OR image IS NOT NULL OR
-      (state IN ('pr','failed','no-change') AND COALESCE(notified,'')<>state) ORDER BY changed LIMIT 10`).all();
+      (?=1 AND state IN ('pr','failed','no-change') AND COALESCE(notified,'')<>state) ORDER BY changed LIMIT 10`)
+      .all(canAssign ? 1 : 0);
     for (const report of pending) await notify(report).catch(() => console.error(`Telegram notification pending for ${short(report.id)}`));
   }
   return { server, poll, tick, processUpdate, checkAutomationRepo };
@@ -256,11 +342,13 @@ export function createFeedbackService(config, db, fetcher = fetch) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const config = loadConfig(process.env);
+  const host = process.env.HOST || "127.0.0.1";
+  if (config.telegramOnly && !["127.0.0.1", "::1"].includes(host)) throw new Error("Telegram-only test mode requires a loopback address");
   const dir = resolve(process.env.HBG_FEEDBACK_DATA || ".local/feedback");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const service = createFeedbackService(config, new DatabaseSync(resolve(dir, "feedback.sqlite")));
-  await service.checkAutomationRepo();
-  service.server.listen(Number(process.env.PORT || 8787), process.env.HOST || "127.0.0.1", () => console.log("HBG feedback listening"));
+  if (!config.telegramOnly) await service.checkAutomationRepo();
+  service.server.listen(Number(process.env.PORT || 8787), host, () => console.log("HBG feedback listening"));
   async function loop(work, delay) {
     while (true) {
       try { await work(); } catch { console.error("Feedback background operation will retry"); }
