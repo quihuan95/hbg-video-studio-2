@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { StudioApi } from "../shared/types";
 const api: StudioApi = {
+  proposeSceneReview: (p,id,request) => ipcRenderer.invoke("scene-review:propose",p,id,request),
+  applySceneReview: (p,id,proposal) => ipcRenderer.invoke("scene-review:apply",p,id,proposal),
   updateApp:(action,version)=>ipcRenderer.invoke("app:update",action,version),
   readBrief:link=>ipcRenderer.invoke("brief:read",link),
   droppedSourcePath: file=>webUtils.getPathForFile(file),

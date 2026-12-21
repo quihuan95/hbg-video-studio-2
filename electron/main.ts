@@ -1,4 +1,5 @@
 import {lookup,newer,stage} from "./updates";
+import {sceneAngles,sceneEntrance,sizedTextCues,visualProject,type SceneReview} from "../shared/scene-review";
 import {scanPaths} from "./footage-paths";
 import {parseFootageMessage,type PathScan} from "../shared/footage-paths";
 import {recordingText,narrationGroups,narrationCues,editNarration} from "../shared/narration";
@@ -550,6 +551,78 @@ async function projectOptions(p:Project){
   const shots=projectShotsForPlan(p);
   return footageOptions(p,shots,sceneLibrary,stock.checker(p),controller?.signal);
 }
+
+const reviewAnswer = z.object({
+  reply:z.string().trim().min(1).max(2500),
+  cuts:z.array(z.object({source:z.number().int().positive(),offsetMs:z.number().int().nonnegative(),durationMs:z.number().int().min(800)})).max(12),
+  transition:z.enum(["keep","cut","fade","dissolve","zoom"]),
+  titleSize:z.enum(["keep","auto","small","normal"]),
+  subtitleSize:z.enum(["keep","auto","small","normal"]),
+});
+const sceneReviewDrafts = new Map<string,{id:string;stamp:string;review:SceneReview}>();
+const reviewKey = (p:Project,beatId:string) => p.id+":"+beatId;
+function reviewStamp(p:Project){
+  return createHash("sha256").update(JSON.stringify([
+    p.beats,p.scenePlan,p.assets,p.ratio,p.duration,p.avoidRepeatedShots,p.voicePath,p.captionCues,p.englishSubtitles
+  ])).digest("hex");
+}
+function withSceneReview(p:Project,beatId:string,review:SceneReview){
+  const beat=p.beats.find(item=>item.id===beatId);
+  if(!beat)throw new Error("Phân cảnh không còn tồn tại.");
+  const changed={...beat,review};
+  const next={...p,beats:p.beats.map(item=>item.id===beatId?changed:item),output:undefined,outputNotice:undefined};
+  if(review.angles){
+    const visual=visualProject(next);
+    validateTimeline(visual);
+    validateUniqueScenes(next,projectShotsForPlan(next));
+    stock.validate(next);
+  }
+  return next;
+}
+async function proposeSceneReview(p:Project,beatId:string,request:string){
+  const beat=p.beats.find(item=>item.id===beatId);
+  if(!beat)throw new Error("Hãy chọn cảnh cần nhận xét.");
+  const occupied=visualProject({...p,beats:p.beats.filter(item=>item.id!==beatId)}).beats;
+  const options=(await projectOptions(p)).flatMap(option=>{
+    const asset=p.assets.find(item=>item.id===option.assetId)!;
+    if(p.avoidRepeatedShots!==false && occupied.some(item=>item.assetId===option.assetId &&
+      (asset.kind==="image" || item.sourceInMs<option.startMs+option.maxMs && item.sourceInMs+item.durationMs>option.startMs)))return [];
+    return [{...option,name:asset.name}];
+  });
+  options.sort((a,b)=>Number(b.codes.some(code=>beat.sceneCodes?.includes(code)))-Number(a.codes.some(code=>beat.sceneCodes?.includes(code))));
+  const current=sceneAngles(beat).flatMap(angle=>{
+    const asset=p.assets.find(item=>item.id===angle.assetId);
+    return asset && !asset.placeholder && !asset.error ? [{...angle,startMs:angle.sourceInMs,maxMs:angle.durationMs,name:asset.name,description:"Góc đang dùng trong cảnh",group:asset.id}] : [];
+  });
+  const sources=[...current,...options.slice(0,45)];
+  const format=z.toJSONSchema(reviewAnswer.strict(),{target:"draft-7"});
+  delete format.$schema;
+  progress("scene-review","Đang xem nhận xét cho cảnh được chọn…",20);
+  const result=reviewAnswer.parse(await openai(JSON.stringify({
+    request,scene:{durationMs:beat.durationMs,narration:beat.voice,description:beat.sceneDescription,review:beat.review},
+    sources:sources.map((source,i)=>({source:i+1,name:source.name,maxMs:source.maxMs,description:source.description,group:source.group})),
+  }),format,[],"low",{instructions:"Chỉ đề xuất sửa hình, chuyển cảnh bên trong cảnh đã chọn hoặc cỡ chữ tiêu đề/phụ đề. Giữ nguyên lời đọc, chữ gốc, tổng thời lượng và mọi cảnh khác. Chỉ dùng nguồn cho sẵn. Mỗi cut tối thiểu 800ms, offsetMs tính từ đầu đoạn được cấp, tổng durationMs đúng bằng durationMs của cảnh, không lặp group. cuts=[] nếu giữ hình hoặc không đủ cảnh phù hợp. Một góc có thể dùng fade hoặc zoom ở đầu cảnh; dissolve cần ít nhất hai góc. Chỉ dùng keep cho mục không được yêu cầu. Giải thích bằng tiếng Việt, nêu rõ khi không thể thực hiện.",max_output_tokens:1600}));
+  const review:SceneReview={...beat.review};
+  if(result.cuts.length){
+    review.angles=result.cuts.map(cut=>{
+      const source=sources[cut.source-1];
+      if(!source || cut.offsetMs+cut.durationMs>source.maxMs)throw new Error("Đề xuất vượt phạm vi đoạn nguồn. Hãy thử lại.");
+      return {assetId:source.assetId,sourceInMs:source.startMs+cut.offsetMs,durationMs:cut.durationMs};
+    });
+  }
+  if(result.transition!=="keep"){
+    if((review.angles?.length??1)<2 && result.transition==="dissolve")return {id:"",reply:"Hòa hình cần ít nhất hai góc quay trong cảnh. Với một góc, bạn có thể dùng hiện dần hoặc zoom nhẹ."};
+    review.transition=result.transition;
+  }
+  if(result.titleSize!=="keep")review.titleSize=result.titleSize;
+  if(result.subtitleSize!=="keep")review.subtitleSize=result.subtitleSize;
+  if(JSON.stringify(review)===JSON.stringify(beat.review??{}))return {id:"",reply:result.reply};
+  withSceneReview(p,beatId,review);
+  const id=randomUUID();
+  if(sceneReviewDrafts.size>=50)sceneReviewDrafts.delete(sceneReviewDrafts.keys().next().value!);
+  sceneReviewDrafts.set(reviewKey(p,beatId),{id,stamp:reviewStamp(p),review});
+  return {id,reply:result.reply,review};
+}
 async function applyPlan(p: Project): Promise<Project> {
   if (p.beats.length) throw new Error("Dự án đã có cảnh.");
   await readOutro(p);
@@ -883,11 +956,13 @@ async function render(p: Project, automatic = false): Promise<Project> {
         ? [1080, 1080]
         : [1920, 1080];
   for(const a of p.assets)check(a.path);
+  const visual=visualProject(p);
+  if(p.beats.some(beat=>beat.review?.angles))validateTimeline(visual);
   const cuts=await makeBridges(p,work);
   const parts: string[] = [];
   let cursor=0;
-  for (let i = 0; i < p.beats.length; i++) {
-    const b = p.beats[i];
+  for (let i = 0; i < visual.beats.length; i++) {
+    const b = visual.beats[i];
     const a = p.assets.find((a) => a.id === b.assetId && !a.error);
     if (!a) throw new Error(`Cảnh ${i + 1} chưa chọn footage hợp lệ.`);
     check(a.path);
@@ -897,8 +972,8 @@ async function render(p: Project, automatic = false): Promise<Project> {
       );
     progress(
       "render",
-      `Chuẩn hóa cảnh ${i + 1}/${p.beats.length}`,
-      (i / p.beats.length) * 75,
+      `Chuẩn hóa cảnh ${i + 1}/${visual.beats.length}`,
+      (i / visual.beats.length) * 75,
     );
     const part = path.join(work, `part-${i}.mp4`);
     const incoming=cuts.find(c=>c.index===i),outgoing=cuts.find(c=>c.index===i+1);
@@ -908,6 +983,11 @@ async function render(p: Project, automatic = false): Promise<Project> {
     cursor+=b.durationMs;
     if(incoming?.file)parts.push(incoming.file);
     parts.push(part);
+    const framing=framingFilter(w,h,a.placeholder?"crop":p.backgroundFill,a.kind==="video");
+    const entrance=sceneEntrance(b);
+    const introFrames=Math.max(1,Math.min(9,frames));
+    const visualFilter=entrance==="fade" ? framing+";[v]fade=in:0:"+introFrames+"[styled]" :
+      entrance==="zoom" ? framing+`;[v]zoompan=z='1+0.08*(1-min(on/${introFrames},1))':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=${w}x${h}:fps=30[styled]` : framing;
     await processFile(
       ffmpeg(),
       [
@@ -921,9 +1001,9 @@ async function render(p: Project, automatic = false): Promise<Project> {
         String(frames),
         "-an",
         "-filter_complex",
-        framingFilter(w, h, a.placeholder ? "crop" : p.backgroundFill, a.kind === "video"),
+        visualFilter,
         "-map",
-        "[v]",
+        entrance ? "[styled]" : "[v]",
         "-c:v",
         "libx264",
         "-preset",
@@ -947,10 +1027,10 @@ async function render(p: Project, automatic = false): Promise<Project> {
   const subtitles = path.join(work, "captions.ass");
   const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${w}\nPlayResY: ${h}\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H000000FF,&H00141414,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,2,110,110,${Math.round(h * 0.21)},1\nStyle: Scene,Montserrat,20,&H80FFFFFF,&H800000FF,&H80863502,&H80863502,0,0,0,0,43,43,0,0,3,2.8,0,8,110,110,${Math.round(h * 0.21)},1\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
   const events = [
-    ...onScreenCues(p).map(c => `Dialogue: 1,${assTime(c.startMs)},${assTime(c.endMs)},Scene,,0,0,0,,${assText(c.text)}`),
-    ...cues(p).map(
+    ...sizedTextCues(p,onScreenCues(p),"titleSize").map(c => `Dialogue: 1,${assTime(c.startMs)},${assTime(c.endMs)},Scene,,0,0,0,,${c.scale===1?"":`{\\fs${Math.round(20*c.scale)}}`}${assText(c.text)}`),
+    ...sizedTextCues(p,cues(p),"subtitleSize").map(
       (c) =>
-        `Dialogue: 0,${assTime(c.startMs)},${assTime(c.endMs)},Default,,0,0,0,,${assText(c.text)}`,
+        `Dialogue: 0,${assTime(c.startMs)},${assTime(c.endMs)},Default,,0,0,0,,${c.scale===1?"":`{\\fs${Math.round(42*c.scale)}}`}${assText(c.text)}`,
     ),
   ];
   await fs.writeFile(subtitles, header + events.join("\n"), "utf8");
@@ -1762,6 +1842,27 @@ app
         p.projectNotes=(await memory.commit(answer.projectRules))||undefined;
         return chatSchema.parse({...plan,memoryKey:key()});
       } finally {controller=undefined;}
+    });
+    handle("scene-review:propose", async (raw,id,request) => {
+      if(controller || shotAnalyzer.busy)throw new Error("Một tác vụ khác đang chạy.");
+      const p=projectSchema.parse(raw);
+      const beatId=z.string().min(1).max(100).parse(id);
+      const comment=z.string().trim().min(1).max(2000).parse(request);
+      controller=new AbortController();
+      try { return await proposeSceneReview(p,beatId,comment); }
+      finally {controller=undefined;}
+    });
+    handle("scene-review:apply", async (raw,id,proposalId) => {
+      if(controller || shotAnalyzer.busy)throw new Error("Một tác vụ khác đang chạy.");
+      const p=projectSchema.parse(raw);
+      const beatId=z.string().min(1).max(100).parse(id);
+      const key=reviewKey(p,beatId), draft=sceneReviewDrafts.get(key);
+      if(!draft || draft.id!==proposalId || draft.stamp!==reviewStamp(p))
+        throw new Error("Dự án đã thay đổi. Hãy gửi lại nhận xét để lấy đề xuất mới.");
+      const next=withSceneReview(p,beatId,draft.review);
+      await saveProject(next);
+      sceneReviewDrafts.delete(key);
+      return next;
     });
     handle("job:apply-plan", (p) => job(p, applyPlan));
     handle("job:captions", (p,indices) => job(p, parsed=>translateCaptions(parsed,

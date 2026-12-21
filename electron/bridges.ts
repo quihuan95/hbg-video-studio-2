@@ -1,12 +1,13 @@
 import path from "node:path";
 import {randomUUID} from "node:crypto";
 import {framingFilter} from "../shared/framing";
-import {bridges,type Bridge} from "../shared/mix";
+import type {Bridge} from "../shared/mix";
+import {visualBridges,visualProject} from "../shared/scene-review";
 import {timeline,type Project} from "../shared/types";
 
 export type MakeBridges=(p:Project,dir:string)=>Promise<Bridge[]>;
 export async function renderBridges(p:Project,dir:string,run:(args:string[])=>Promise<string>){
-  const beats=timeline(p), list=bridges(p);
+  const beats=timeline(visualProject(p)), list=visualBridges(p);
   const w=p.ratio==="16:9"?1920:1080,h=p.ratio==="9:16"?1920:1080;
   for(const cut of list){
     const args=["-y"], filters:string[]=[];

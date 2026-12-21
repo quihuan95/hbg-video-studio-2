@@ -15,6 +15,7 @@ export interface Asset {
   description?: string;
 }
 export interface Beat {
+  review?: import("./scene-review").SceneReview;
   planSegment?: string;
   sceneCodes?: string[];
   sectionStart?: boolean;
@@ -152,6 +153,8 @@ export type BriefSource = {
 };
 export interface UpdateState {current:string;folder:string;kind:"Setup"|"Portable";available?:string;size?:number;notice?:string}
 export interface StudioApi {
+  proposeSceneReview(project: Project, beatId: string, request: string): Promise<import("./scene-review").ReviewProposal>;
+  applySceneReview(project: Project, beatId: string, proposalId: string): Promise<Project>;
   updateApp(action:"status"|"choose"|"check"|"install"|"clear",version?:string):Promise<UpdateState>;
   readBrief(link?:string):Promise<BriefSource|undefined>;
   droppedSourcePath(file: File): string;

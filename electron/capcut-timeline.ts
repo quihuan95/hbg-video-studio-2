@@ -1,5 +1,5 @@
 import {narrationCues} from "../shared/narration";
-import { bridges } from "../shared/mix";
+import {sceneEntrance,visualBridges,visualProject,sizedTextCues} from "../shared/scene-review";
 import { onScreenCues } from "../shared/sections";
 import { randomUUID as id } from "node:crypto";
 import { timeline, type Project } from "../shared/types";
@@ -8,6 +8,8 @@ import { foregroundScale, textSafeZone } from "../shared/framing";
 
 export function capcutTimeline(template: any, p: Project, paths: Map<string,string>,sounds:import("../shared/soundtrack").SoundClip[]=[]) {
   validateTimeline(p, !!p.voicePath);
+  const visual=visualProject(p);
+  if(p.beats.some(beat=>beat.review?.angles))validateTimeline(visual);
   const draft = structuredClone(template);
   const [width,height] = p.ratio === "9:16" ? [1080,1920] : p.ratio === "1:1" ? [1080,1080] : [1920,1080];
   draft.materials ||= {};
@@ -27,7 +29,7 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
     return mid;
   };
   const visuals = track("video","Footage");
-  for(const b of timeline(p)) {
+  for(const b of timeline(visual)) {
     const a=p.assets.find(a=>a.id===b.assetId)!;
     const mid=material(a.path,a.kind==="image"?"photo":"video",Math.max(a.durationMs,b.durationMs),a.width,a.height);
     const clip=segment(mid,b.timelineInMs,b.durationMs,a.kind==="image"?0:b.sourceInMs,"video",0);
@@ -57,10 +59,24 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
     group.keyframe_list.push({id:id(),curveType:"Line",time_offset,values:[value],
       left_control:{x:0,y:0},right_control:{x:0,y:0},graphID:"",string_value:""});
   };
-  for(const cut of bridges(p)){
+  for(const [index,beat] of visual.beats.entries()){
+    const mode=sceneEntrance(beat);
+    if(!mode)continue;
+    const clip=visuals.segments[index];
+    const duration=Math.min(300000,clip.target_timerange.duration);
+    if(mode==="fade"){
+      key(clip,"KFTypeAlpha",0,0);
+      key(clip,"KFTypeAlpha",duration,1);
+    }else for(const axis of ["X","Y"]){
+      const scale=clip.clip.scale[axis.toLowerCase()];
+      key(clip,"KFTypeScale"+axis,0,scale*1.08);
+      key(clip,"KFTypeScale"+axis,duration,scale);
+    }
+  }
+  for(const cut of visualBridges(p)){
     const a=visuals.segments[cut.index-1],b=visuals.segments[cut.index];
-    const before=p.assets.find(x=>x.id===p.beats[cut.index-1].assetId)!;
-    const after=p.assets.find(x=>x.id===p.beats[cut.index].assetId)!;
+    const before=p.assets.find(x=>x.id===visual.beats[cut.index-1].assetId)!;
+    const after=p.assets.find(x=>x.id===visual.beats[cut.index].assetId)!;
     const shift=cut.center*1000-b.target_timerange.start;
     // Stills have unlimited handles. Do not pull in unapproved footage.
     if(shift && before.kind==="image" && after.kind==="image"){
@@ -78,8 +94,10 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
     if(cut.mode==="fade"){
       key(a,"KFTypeAlpha",end-half,1);
       key(a,"KFTypeAlpha",end,0);
-      key(b,"KFTypeAlpha",0,0);
-      key(b,"KFTypeAlpha",half,1);
+      if(sceneEntrance(visual.beats[cut.index])!=="fade"){
+        key(b,"KFTypeAlpha",0,0);
+        key(b,"KFTypeAlpha",half,1);
+      }
       continue;
     }
     const transition=id();
@@ -92,8 +110,10 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
         const left=a.clip.scale[axis.toLowerCase()],right=b.clip.scale[axis.toLowerCase()];
         key(a,"KFTypeScale"+axis,end-half,left);
         key(a,"KFTypeScale"+axis,end,left*1.08);
-        key(b,"KFTypeScale"+axis,0,right*1.08);
-        key(b,"KFTypeScale"+axis,half,right);
+        if(sceneEntrance(visual.beats[cut.index])!=="zoom"){
+          key(b,"KFTypeScale"+axis,0,right*1.08);
+          key(b,"KFTypeScale"+axis,half,right);
+        }
       }
     }
   }
@@ -107,14 +127,14 @@ export function capcutTimeline(template: any, p: Project, paths: Map<string,stri
   }
   const addTexts = (name: "Subtitles" | "Text on-screen", cues: {text:string;startMs:number;endMs:number}[]) => {
     const title = name === "Text on-screen";
-    const size = title ? 20 : 8;
     const scale = title ? 0.43 : 1;
     // CapCut wraps text before applying the clip scale.
     const lineWidth = textSafeZone(width).ratio / scale;
     const fontPath = "C:/Windows/Fonts/Montserrat-Regular.ttf";
     const t = track("text", name);
-    for (const c of cues) {
+    for (const c of sizedTextCues(p,cues,title?"titleSize":"subtitleSize")) {
       if (!c.text.trim()) continue;
+      const size=(title?20:8)*c.scale;
       const mid = id();
       const style = {
         range: [0, c.text.length], size, bold: !title,

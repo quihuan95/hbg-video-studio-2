@@ -1,4 +1,5 @@
 import {projectOnly} from "../shared/project-sources";
+import {visualProject} from "../shared/scene-review";
 import {fileLabels,labelKey,type StockLabel} from "../shared/stock-labels";
 import {defaultReuse,type ReusePolicy} from "../shared/types";
 import { DatabaseSync } from "node:sqlite";
@@ -212,7 +213,7 @@ export class FootageStock {
       const id=this.db.prepare("INSERT INTO stock_exports(projectId,title,genre,at,format,output) VALUES(?,?,?,?,?,?)")
         .run(p.id,p.title||"Video "+p.id.slice(0,8),genreOf(p,this.getRules()??defaultReuse),at,format,output).lastInsertRowid;
       const insert=this.db.prepare("INSERT INTO stock_cuts VALUES(?,?,?,?,?,?)");
-      for(const b of p.beats){
+      for(const b of visualProject(p).beats){
         const a=assets.get(b.assetId);
         if(!a || a.placeholder || a.error)continue;
         insert.run(id,identity(a.path),a.path,b.sourceInMs,b.sourceInMs+b.durationMs,JSON.stringify(b.sceneCodes||[]));
@@ -247,7 +248,7 @@ export class FootageStock {
   }
   validate(p:Project){
     const blocked=this.checker(p);
-    p.beats.forEach((b,i)=>{
+    visualProject(p).beats.forEach((b,i)=>{
       const a=p.assets.find(a=>a.id===b.assetId);
       if(!a || a.placeholder)return;
       const hit=blocked(a.path,b.sourceInMs,b.durationMs);

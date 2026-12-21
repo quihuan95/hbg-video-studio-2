@@ -1,4 +1,5 @@
 import {writePost} from "./publication";
+import {visualProject} from "../shared/scene-review";
 import {publication} from "../shared/publication";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -55,7 +56,7 @@ async function copyMedia(p: Project, target: string) {
   const mediaDir = path.join(target, "Resources", "hbg");
   await fs.mkdir(mediaDir, { recursive: true });
   const paths = new Map<string,string>();
-  const sources = [...new Set([...p.beats.map(b=>p.assets.find(a=>a.id===b.assetId)!.path), p.voicePath,p.logo,p.outro].filter((x): x is string=>!!x))];
+  const sources = [...new Set([...visualProject(p).beats.map(b=>p.assets.find(a=>a.id===b.assetId)!.path), p.voicePath,p.logo,p.outro].filter((x): x is string=>!!x))];
   for(const source of sources) {
     const dest=path.join(mediaDir, randomUUID()+path.extname(source));
     await fs.copyFile(source,dest); paths.set(source,dest);

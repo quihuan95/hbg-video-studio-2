@@ -8,6 +8,12 @@ export const audioItem=z.object({
 const text = z.string().max(20000);
 const path = z.string().max(32768);
 export const beatSchema = z.object({
+  review: z.object({
+    angles:z.array(z.object({assetId:z.string().max(100),sourceInMs:z.number().int().nonnegative(),durationMs:z.number().int().min(800)})).min(1).max(12).optional(),
+    transition:z.enum(["cut","fade","dissolve","zoom"]).optional(),
+    titleSize:z.enum(["auto","small","normal"]).optional(),
+    subtitleSize:z.enum(["auto","small","normal"]).optional(),
+  }).optional(),
   planSegment: z.string().max(200).optional(),
   sceneCodes: z.array(z.string().max(24)).optional(),
   sectionStart: z.boolean().optional(),

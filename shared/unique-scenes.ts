@@ -1,10 +1,11 @@
 import type { Project } from "./types";
 import type { Shot } from "./analyzer";
+import {visualProject} from "./scene-review";
 export function validateUniqueScenes(p: Project, shots: Shot[]) {
   if (p.avoidRepeatedShots === false) return;
   const used = new Map<string,number>();
   const normalize=(f:string)=>f.replace(/\\/g,"/").toLowerCase();
-  for(const [i,b] of p.beats.entries()) {
+  for(const [i,b] of visualProject(p).beats.entries()) {
     if(b.missingFootage)continue;
     const asset=p.assets.find(a=>a.id===b.assetId);
     if(!asset)continue;

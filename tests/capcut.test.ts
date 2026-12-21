@@ -4,6 +4,26 @@ import {capcutTimeline} from "../electron/capcut-timeline";
 import {createProject,voiceSignature} from "../shared/types";
 import {textSafeZone} from "../shared/framing";
 import {projectSchema} from "../electron/validation";
+test("review changes only the selected scene's editable footage, transition and subtitle sizing",()=>{
+  const p=createProject(); p.duration=6;
+  p.assets=["a","b","c","d"].map(id=>({id,name:id,path:id+".mp4",kind:"video",durationMs:6000,width:1080,height:1920}));
+  p.beats=[{id:"first",assetId:"a",sourceInMs:0,durationMs:3000,voice:"First",caption:"This is a long subtitle that we want to keep at normal size.",overlay:""},
+    {id:"second",assetId:"b",sourceInMs:0,durationMs:3000,voice:"Second",caption:"This is a long subtitle that needs a smaller size for the scene.",overlay:""}];
+  const paths=new Map(p.assets.map(asset=>[asset.path,asset.path]));
+  const before=capcutTimeline({},p,paths);
+  p.beats[1].review={angles:[{assetId:"c",sourceInMs:1200,durationMs:1500},{assetId:"d",sourceInMs:800,durationMs:1500}],
+    subtitleSize:"auto",transition:"dissolve"};
+  const saved=projectSchema.parse(JSON.parse(JSON.stringify(p)));
+  const after=capcutTimeline({},saved,paths);
+  assert.deepEqual(after.tracks[0].segments.map((s:{target_timerange:unknown})=>s.target_timerange),
+    [{start:0,duration:3000000},{start:3000000,duration:1500000},{start:4500000,duration:1500000}]);
+  assert.equal(after.materials.videos[0].path,before.materials.videos[0].path);
+  assert.deepEqual(after.tracks[0].segments[0].source_timerange,before.tracks[0].segments[0].source_timerange);
+  assert.equal(after.materials.texts[0].font_size,before.materials.texts[0].font_size);
+  assert.ok(after.materials.texts[1].font_size < before.materials.texts[1].font_size);
+  assert.equal(after.materials.transitions.length,before.materials.transitions.length+1);
+  assert.equal(saved.beats[1].voice,"Second");
+});
 test("CapCut makes separate text clips with their own voice timestamps within one scene",()=>{
  const p=createProject();p.duration=5;
  p.assets=[{id:"a",name:"a",path:"a.mp4",kind:"video",durationMs:5000,width:1080,height:1920}];
