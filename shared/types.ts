@@ -175,6 +175,7 @@ export interface StudioApi {
   scanFootagePaths(paths:string[]):Promise<import("./footage-paths").PathScan>;
   importScanned(id:string,files:string[]):Promise<Asset[]>;
   importFootage(singleFile?: boolean): Promise<Asset[]>;
+  importFootageLink(url: string): Promise<Asset[]>;
   selectFile(kind: "logo" | "outro"): Promise<string | undefined>;
   brandDefaults(): Promise<Pick<Project, "logo" | "outro" | "outroDurationMs">>;
   libraryAudio(kind?: "music"|"sfx"):Promise<import("./mix").AudioItem[]>;

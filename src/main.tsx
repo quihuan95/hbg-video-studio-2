@@ -424,29 +424,77 @@ function App() {
       } else setNotice(p.outputNotice || "Hoàn tất. Dự án đã được lưu.");
     });
   }
-  async function generate(toCapCut = false) {
+  const [footageRequest, setFootageRequest] = useState<{projectId:string; toCapCut:boolean; missing:number[]}>();
+  const [footageLink, setFootageLink] = useState("");
+  async function generate(toCapCut = false, source?: "link" | "file" | "folder") {
     await run(async () => {
       let p = project;
+      const keep = (next: Project) => {
+        p = next;
+        setProject(next);
+        setProjects(previous=>[next,...previous.filter(item=>item.id!==next.id)]);
+      };
+      if (source) {
+        const imported = source === "link" ? await api!.importFootageLink(footageLink.trim())
+          : await api!.importFootage(source === "file");
+        if (!imported.length) return;
+        const usable = imported.filter(asset=>!asset.error);
+        if (!usable.length) throw new Error(imported[0].error || "Không đọc được footage.");
+        const next = {...p,...addSources(p,usable)};
+        await api!.save(next);
+        keep(next);
+        setFootageLink("");
+      }
       if (!p.beats.length) {
-        setTab(p.planChat?.proposal?0:2);
-        setNotice(p.planChat?.proposal?"Duyệt bản đề xuất trước khi xuất.":"Hãy tạo cảnh từ yêu cầu hoặc thêm cảnh thủ công trước khi xuất.");
-        return;
-      }
-      if (p.beats.some(b=> (b.missingFootage || !p.assets.some(a=>a.id===b.assetId && !a.error)) &&
-        !(b.usePlaceholder??p.useFootagePlaceholders))) {
-        const result=await api!.fillMissingScenes(p);
-        setProject(result.project);
-        setTab(2);
-        setNotice(result.remaining?"Còn thiếu "+result.remaining+" cảnh. Hãy bổ sung tư liệu hoặc bật placeholder.":"Đã tự điền footage. Kiểm tra các cảnh trước khi xuất.");
-        return;
-      }
-      if (!toCapCut && (!p.voicePath || p.voiceSignature !== voiceSignature(p))) {
-        p = await api!.voice(p);
-        setProject(p);
-        if(status?.openaiConfigured){
-          p=await api!.translateCaptions(p);
-          setProject(p);
+        if (!p.scenePlan?.length && !p.scriptInput?.trim()) {
+          if (!p.planChat?.proposal) {
+            const brief = p.briefDraft?.trim() || p.title.trim();
+            if (!brief) { backToChat(); throw new Error("Nhập brief hoặc lời Việt để bắt đầu dựng video."); }
+            setNotice("Đang lên kịch bản…");
+            const planChat = await api!.discussPlan(p,brief);
+            keep({...p,planChat});
+            if (!planChat.proposal) {
+              await api!.save(p);
+              setTab(0);
+              return;
+            }
+          }
+          const proposal = p.planChat!.proposal!;
+          p = {...p,scenePlan:proposal.rows,duration:proposal.duration,ratio:proposal.ratio};
         }
+        setNotice("Đang xây phân cảnh và tìm footage đã phân tích…");
+        keep(await api!.applyPlan(p));
+      }
+      const missingScenes = (candidate: Project) => candidate.beats.flatMap((beat,i) => {
+        const asset = candidate.assets.find(item=>item.id===beat.assetId && !item.error);
+        if (asset?.placeholder && (beat.usePlaceholder ?? candidate.useFootagePlaceholders)) return [];
+        return !asset || beat.missingFootage ? [i+1] : [];
+      });
+      if (missingScenes(p).length) {
+        keep((await api!.fillMissingScenes(p)).project);
+        if (missingScenes(p).length && status?.openaiConfigured && p.assets.some(a=>!a.error&&!a.placeholder)) {
+          setNotice("Đang phân tích footage còn thiếu dữ liệu…");
+          keep(await api!.analyze(p));
+          keep((await api!.fillMissingScenes(p)).project);
+        }
+        const missing = missingScenes(p);
+        if (missing.length) {
+          setFootageRequest({projectId:p.id,toCapCut,missing});
+          setTab(2);
+          return;
+        }
+      }
+      setFootageRequest(undefined);
+      if (!p.voicePath || p.voiceSignature !== voiceSignature(p)) {
+        setNotice("Đang tạo voice và căn phân cảnh…");
+        keep(await api!.voice(p));
+      }
+      const translated = p.englishSubtitles?.voicePath === p.voicePath ? p.englishSubtitles?.groups : undefined;
+      const pending = narrationGroups(p.beats).flatMap((group,index) =>
+        group.voice.trim() && !translated?.some(entry=>entry.index===index && entry.voice===group.voice.trim()) ? [group.i] : []);
+      if (pending.length && status?.openaiConfigured) {
+        setNotice("Đang tạo Engsub theo mốc giọng đọc…");
+        keep(await api!.translateCaptions(p,pending));
       }
       if (toCapCut) {
         const folder = await api!.exportCapCut(p);
@@ -455,8 +503,7 @@ function App() {
         setTab(3);
         return;
       }
-      p = await api!.render(p);
-      setProject(p);
+      keep(await api!.render(p));
       await save(p);
       setTab(3);
     });
@@ -1420,11 +1467,11 @@ function App() {
                   </div>
                 </div>
                 {tab === tabs.length - 1 && !hasVoice && !!project.beats.length && <p className="muted">Video sẽ theo thời lượng giọng đọc gốc và outro. Tạo bản thu mới có thể phát sinh phí ElevenLabs.</p>}
-                {tab === tabs.length - 1 && <div className="editor-bottom-actions">
-                  <button className="secondary" disabled={busy} onClick={() => generate(true)}>{project.beats.length ? "Xuất draft CapCut mới" : "Tạo draft CapCut từ footage"}</button>
+                <div className="editor-bottom-actions">
+                  <button className="secondary" disabled={busy || backendBusy} onClick={() => generate(true)}>Dựng và xuất draft CapCut</button>
                   <button
                     className="generate-button"
-                    disabled={busy}
+                    disabled={busy || backendBusy}
                     onClick={() => generate(false)}
                   >
                     {busy ? (
@@ -1432,10 +1479,10 @@ function App() {
                     ) : (
                       <Sparkles size={19} />
                     )}
-                    Tạo video
+                    Dựng và xuất MP4
                     <ArrowRight size={18} />
                   </button>
-                </div>}
+                </div>
               </div>
             </>
           )}
@@ -1445,6 +1492,30 @@ function App() {
           </footer>
         </main>
       </div>
+      {footageRequest?.projectId === project.id && <div className="modal-backdrop">
+        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="one-touch-footage-title">
+          <h2 id="one-touch-footage-title">Bổ sung footage để tiếp tục</h2>
+          <p>Sau khi nhập, app sẽ tìm đoạn phù hợp và tiếp tục dựng.</p>
+          <ul>
+            {footageRequest.missing.map(number=>{
+              const beat=project.beats[number-1];
+              const description=beat?.missingFootage?.suggestedFootage || beat?.sceneDescription || beat?.voice;
+              return <li key={number}><strong>Cảnh {number}</strong>{description ? ` · ${description}` : ""}{beat ? ` · ${seconds(beat.durationMs)}` : ""}</li>;
+            })}
+          </ul>
+          <label>Link HTTPS tải trực tiếp video hoặc ảnh
+            <input value={footageLink} onChange={event=>setFootageLink(event.target.value)} disabled={busy} placeholder="https://…" />
+          </label>
+          <div className="missing-footage-actions">
+            <button className="primary" disabled={busy || !footageLink.trim()} onClick={()=>generate(footageRequest.toCapCut,"link")}>Nhập link và tiếp tục</button>
+            <button className="secondary" disabled={busy} onClick={()=>generate(footageRequest.toCapCut,"file")}>Chọn file</button>
+            <button className="secondary" disabled={busy} onClick={()=>generate(footageRequest.toCapCut,"folder")}>Chọn thư mục</button>
+            <button className="secondary" disabled={busy} onClick={()=>setFootageRequest(undefined)}>Về kịch bản</button>
+          </div>
+          {busy && <p role="status">{progress?.message || notice || "Đang xử lý footage…"}</p>}
+          {error && <p role="alert" className="alert error">{error}</p>}
+        </section>
+      </div>}
       {settingsOpen && (
         <SettingsModal
           status={status}

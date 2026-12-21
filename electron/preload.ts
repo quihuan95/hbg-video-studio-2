@@ -28,6 +28,7 @@ const api: StudioApi = {
   scanFootagePaths:paths=>ipcRenderer.invoke("assets:scan-paths",paths),
   importScanned:(id,files)=>ipcRenderer.invoke("assets:import-scanned",id,files),
   importFootage: (singleFile) => ipcRenderer.invoke("assets:import", singleFile),
+  importFootageLink: url => ipcRenderer.invoke("assets:import-link", url),
   selectFile: (k) => ipcRenderer.invoke("assets:select", k),
   brandDefaults: () => ipcRenderer.invoke("assets:brand-defaults"),
   libraryAudio: kind => ipcRenderer.invoke("sound:library",kind),

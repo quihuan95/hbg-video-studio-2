@@ -20,7 +20,8 @@ import {
 } from "electron";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
@@ -301,6 +302,54 @@ async function importAssets(singleFile = false): Promise<Asset[]> {
     );
   return importMediaFiles(files);
 }
+async function importFootageLink(input: string, signal: AbortSignal) {
+  let url = new URL(input);
+  let response: Response | undefined;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60 * 1000)]);
+  for (let hop = 0; hop < 6; hop++) {
+    if (url.protocol !== "https:" || url.username || url.password)
+      throw new Error("Hãy dùng link HTTPS tải trực tiếp, không kèm thông tin đăng nhập.");
+    response = await fetch(url, {signal: deadline, redirect: "manual"});
+    const next = response.headers.get("location");
+    if (![301,302,303,307,308].includes(response.status) || !next) break;
+    await response.body?.cancel();
+    url = new URL(next, url);
+    response = undefined;
+  }
+  if (!response?.ok || !response.body)
+    throw new Error("Không tải được footage. Kiểm tra link tải trực tiếp hoặc chọn file trên máy.");
+  const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  const allowedExtensions = /\.(mp4|mov|webm|jpe?g|png)$/i;
+  const types: Record<string,string> = {"video/mp4":".mp4","video/quicktime":".mov","video/webm":".webm","image/jpeg":".jpg","image/png":".png"};
+  const extension = (mime && types[mime]) || (mime === "application/octet-stream"
+    ? allowedExtensions.exec(url.pathname)?.[0]?.toLowerCase() : undefined);
+  const limit = 1024 ** 3;
+  if (!extension || Number(response.headers.get("content-length")) > limit) {
+    await response.body.cancel();
+    throw new Error(extension ? "File vượt giới hạn tải 1 GB. Hãy chọn file trên máy." :
+      "Link chưa trả về video hoặc ảnh hỗ trợ. Hãy dùng link tải trực tiếp hoặc chọn file trên máy.");
+  }
+  const folder = path.join(dataDir(), "footage-downloads", randomUUID());
+  const filename = path.basename(url.pathname, path.extname(url.pathname)).replace(/[^a-z0-9_-]/gi, "_").slice(0,80) || "footage";
+  const target = path.join(folder, filename + extension);
+  try {
+    await fs.mkdir(folder, {recursive:true});
+    progress("import","Đang tải footage từ link…",0);
+    await pipeline(response.body, async function* (chunks) {
+      let bytes = 0;
+      for await (const chunk of chunks) {
+        bytes += chunk.length;
+        if (bytes > limit) throw new Error("File vượt giới hạn tải 1 GB.");
+        yield chunk;
+      }
+    }, createWriteStream(target,{flags:"wx"}), {signal:deadline});
+  } catch (error) {
+    await fs.unlink(target).catch(()=>{});
+    await fs.rmdir(folder).catch(()=>{});
+    throw error;
+  }
+  return importMediaFiles([target]);
+}
 async function importMediaFiles(files:string[]){
   const assets: Asset[] = [];
   for (let i = 0; i < files.length; i++) {
@@ -456,7 +505,12 @@ async function projectOptions(p:Project){
 async function applyPlan(p: Project): Promise<Project> {
   if (p.beats.length) throw new Error("Dự án đã có cảnh.");
   await readOutro(p);
-  const rows = p.scenePlan?.length ? p.scenePlan : (p.scriptInput || "").split(/\r?\n/).map(t => t.trim()).filter(Boolean)
+  const paragraphs = (p.scriptInput || "").split(/\r?\n/).map(t => t.trim()).filter(Boolean);
+  const narration = paragraphs.length === 1
+    ? [...new Intl.Segmenter("vi", {granularity:"sentence"}).segment(paragraphs[0])]
+        .map(part=>part.segment.trim()).filter(Boolean)
+    : paragraphs;
+  const rows = p.scenePlan?.length ? p.scenePlan : narration
     .map((voice,i) => ({name:"Phân đoạn " + (i+1),voice,codes:"",visuals:"",seconds:0}));
   if (!rows.length) throw new Error("Hãy nhập bảng phân đoạn, dán lời đọc hoặc thêm cảnh thủ công.");
   const slots = p.scenePlan?.length ? planSlots(rows,sceneLibrary) : rows.map((_,row) => ({row,codes:[] as string[]}));
@@ -1285,6 +1339,13 @@ app
       } finally {
         controller = undefined;
       }
+    });
+    handle("assets:import-link", async raw => {
+      if (controller || shotAnalyzer.busy) throw new Error("Một tác vụ đang chạy.");
+      const url = z.string().trim().url().max(8192).parse(raw);
+      controller = new AbortController();
+      try { return await importFootageLink(url, controller.signal); }
+      finally { controller = undefined; }
     });
     handle("assets:select", async (kind) => {
       if (!["logo", "outro"].includes(kind))
