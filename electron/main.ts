@@ -501,7 +501,9 @@ async function applyPlan(p: Project): Promise<Project> {
     delete p.planChat!.proposal;
     delete p.planChat!.memoryKey;
     delete p.planChat!.footageMode;
-    return preparePlaceholders(p);
+    const enriched=await stock.fill(p,projectShotsForPlan(p),controller?.signal,undefined,true);
+    grantStockAssets(p,enriched.project);
+    return preparePlaceholders(enriched.project);
   }
   const result=await stock.fill(p,projectShotsForPlan(p),controller?.signal);
   grantStockAssets(p,result.project);
@@ -1409,13 +1411,13 @@ app
         return schema.parse(result);
       } finally { controller = undefined; }
     });
-    handle("analyzer:fill-scenes", async (raw,id) => {
+    handle("analyzer:fill-scenes", async (raw,id,recut) => {
       if (controller || shotAnalyzer.busy) throw new Error("Một tác vụ khác đang chạy.");
       const p = projectSchema.parse(raw);
       for (const a of p.assets) check(a.path);
       controller = new AbortController();
       try {
-        const result=await stock.fill(p,projectShotsForPlan(p),controller.signal,z.string().min(1).optional().parse(id));
+        const result=await stock.fill(p,projectShotsForPlan(p),controller.signal,z.string().min(1).optional().parse(id),recut===true);
         if (result.filled) grantStockAssets(p,result.project);
         const needsSync=result.project.useFootagePlaceholders ||
           result.project.beats.some(b=>b.usePlaceholder || b.placeholderFor) ||

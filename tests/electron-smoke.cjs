@@ -552,7 +552,9 @@ app.on("browser-window-created", (_event, window) => {
       await waitFor("document.querySelector('.modal')?.textContent.includes('GitHub Releases')");
       assert.equal((await call("updateApp","status")).current,app.getVersion());
       assert.equal(updateChecks,1);
-      await assert.rejects(call("updateApp","check"),/GitHub/);
+      await clickText(".modal .config-transfer button","Kiểm tra cập nhật");
+      await waitFor("document.querySelector('.modal .config-transfer [role=alert]')?.textContent.includes('GitHub')");
+      assert.equal(updateChecks,2);
       await waitFor("document.querySelectorAll('.capcut-destination button').length===2");
       assert.ok(await ui("document.querySelector('.capcut-destination').getBoundingClientRect().top-document.querySelector('.reuse-rules').getBoundingClientRect().bottom>=15"));
       await clickText(".capcut-destination button","Chọn thư mục");

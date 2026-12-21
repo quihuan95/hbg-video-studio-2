@@ -161,7 +161,7 @@ export interface StudioApi {
   analyzerSnapshot(guide?: string, tour?: boolean|"all"): Promise<import("./analyzer").AnalyzerSnapshot>;
   scenePreview(request: { file:string; startMs:number; durationMs:number; ratio?:Project["ratio"]; fill?:Project["backgroundFill"] }): Promise<{file:string; durationMs:number}>;
   shotPreview(id: string): Promise<string>;
-  fillMissingScenes(project: Project,beatId?:string): Promise<{project:Project; filled:number; excluded?:number; unavailable?:number; added?:number; remaining:number; missing:number[]}>;
+  fillMissingScenes(project: Project,beatId?:string,recut?:boolean): Promise<{project:Project; filled:number; excluded?:number; unavailable?:number; added?:number; remaining:number; missing:number[]}>;
   reviewSceneShot(project: Project, beatId: string, shotId: string,online?:boolean): Promise<{matches: boolean; reason: string}>;
   analyzeSceneFile(project: Project, assetId: string): Promise<import("./analyzer").AnalyzerSnapshot>;
   analyzerRun(project: Project, options: import("./analyzer").AnalyzerOptions, shotId?: string): Promise<import("./analyzer").AnalyzerSnapshot>;

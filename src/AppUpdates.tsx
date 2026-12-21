@@ -4,6 +4,7 @@ import {Download,FolderOpen,RefreshCw} from "lucide-react";
 
 let initialCheck:Promise<UpdateState>|undefined;
 export function AppUpdates({startup=false}:{startup?:boolean}){
+  const [checked,setChecked]=useState("");
   const [hidden,setHidden]=useState(false);
   const [state,setState]=useState<UpdateState>();
   const [pending,setPending]=useState("");
@@ -11,10 +12,11 @@ export function AppUpdates({startup=false}:{startup?:boolean}){
   async function run(action:Parameters<StudioApi["updateApp"]>[0]){
     if(!window.studio?.updateApp)return;
     if(action==="install"&&!window.confirm("Cập nhật lên "+state?.available+"? Hãy lưu dự án và cài đặt trước. Bản cài đặt sẽ đóng ứng dụng sau khi xác minh file."))return;
-    setError("");setPending(action);
+    setError("");setChecked("");setPending(action);
     try{
       const result=await window.studio.updateApp(action,state?.available);
       setState(result);
+      if(action==="check")setChecked(new Date().toLocaleTimeString("vi-VN"));
       if(action==="clear")setState(await window.studio.updateApp("check"));
     }catch(e){setError((e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /,""));}
     finally{setPending("");}
@@ -34,13 +36,13 @@ export function AppUpdates({startup=false}:{startup?:boolean}){
     <p className="muted">{state?.folder?"Nguồn cập nhật · "+state.folder:"GitHub Releases · Tự kiểm tra khi mở ứng dụng. Chỉ tải khi bạn đồng ý."}</p>
     <div className="brief-tools">
       {!startup&&<>
-        <button type="button" disabled={!!pending} className="secondary" onClick={()=>run("check")}><RefreshCw size={16}/>Kiểm tra cập nhật</button>
+        <button type="button" disabled={!!pending} className="primary" onClick={()=>run("check")}><RefreshCw size={16}/>{pending==="check"?"Đang kiểm tra…":"Kiểm tra cập nhật"}</button>
         <button type="button" disabled={!!pending} className="secondary" onClick={()=>run("choose")}><FolderOpen size={16}/>{state?.folder?"Đổi thư mục":"Chọn thư mục NAS"}</button>
         {state?.folder&&<button type="button" disabled={!!pending} className="secondary" onClick={()=>run("clear")}>Dùng GitHub Releases</button>}
       </>}
       {startup&&<button type="button" disabled={!!pending} className="secondary" onClick={()=>setHidden(true)}>Để sau</button>}
       {!pending&&!error&&state?.available&&<button type="button" className="primary" onClick={()=>run("install")}><Download size={16}/>{state.kind==="Portable"?"Tải bản Portable":"Tải và cài"} {state.available} · {Math.ceil(state.size!/1048576)} MB</button>}
     </div>
-    {error?<p role="alert">{error}</p>:<p role="status">{pending?(pending==="install"?"Đang tải và xác minh…":"Đang kiểm tra…"):state?.notice}</p>}
+    {error?<p role="alert">{error}</p>:<p role="status">{checked&&("Đã kiểm tra lúc "+checked+" · ")}{checked&&state?.available&&("Có phiên bản mới "+state.available)}{pending?(pending==="install"?"Đang tải và xác minh…":"Đang kiểm tra…"):state?.notice}</p>}
   </section>;
 }

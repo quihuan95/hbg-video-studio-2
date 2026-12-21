@@ -1,3 +1,4 @@
+import {expandNarration,keepRecording} from "./narration-cuts";
 import {randomUUID} from "node:crypto";
 import {visualSearch} from "../shared/visual-search";
 import {searchKey} from "../shared/stock-labels";
@@ -6,7 +7,8 @@ import { sceneDescription } from "../shared/scene-description";
 import type { Beat, Project } from "../shared/types";
 
 // This operation only receives saved shot records. It has no analyzer or provider dependency.
-export function fillMissingScenes(project: Project, shots: Shot[], blocked?: (file:string,start:number,duration:number)=>boolean, preferred?:Set<string>, labels?:Map<string,string[]>,beatId?:string) {
+export function fillMissingScenes(project: Project, shots: Shot[], blocked?: (file:string,start:number,duration:number)=>boolean, preferred?:Set<string>, labels?:Map<string,string[]>,beatId?:string,recut=false) {
+  const before=project.beats.slice();
   const assets = project.assets.filter(a => !a.error && !a.placeholder);
   const byPath = new Map(assets.map(a => [a.path,a]));
   const byId = new Map(assets.map(a => [a.id,a]));
@@ -29,13 +31,14 @@ export function fillMissingScenes(project: Project, shots: Shot[], blocked?: (fi
     if (!asset || !usableForScript(shot) || !shot.semantic) return [];
     return [{shot,asset}];
   });
-  const plans = pending.filter(b=>!beatId || b.id===beatId).map(beat => {
+  const plans = (recut?[]:pending).filter(b=>!beatId || b.id===beatId).map(beat => {
     const visual = beat.sceneDescription || beat.placeholderFor?.suggestedFootage || beat.missingFootage?.suggestedFootage || beat.voice;
     const relevance=visualSearch(visual,beat.sceneCodes);
+    const spoken=visualSearch(beat.voice,beat.sceneCodes);
     const montage=/montage|cat nhanh/.test(searchKey(visual));
     const context=" "+searchKey([visual,beat.planSegment,beat.voice,project.title,project.genre].join(" "))+" ";
     const options = candidates.flatMap(c => {
-      const score=relevance(c.shot);
+      const score=relevance(c.shot)+spoken(c.shot);
       if(!score)return [];
       const capacity=c.asset.kind==="image"?beat.durationMs:Math.min(c.shot.endMs,c.asset.durationMs)-c.shot.startMs;
       if(capacity<Math.min(600,beat.durationMs))return [];
@@ -94,6 +97,10 @@ export function fillMissingScenes(project: Project, shots: Shot[], blocked?: (fi
     project.beats.splice(project.beats.indexOf(beat),1,...parts);
     filled++;
   }
+  const eligible=new Set((recut?before:plans.map(plan=>plan.beat)).map(b=>b.id));
+  const expanded=expandNarration(project,eligible,candidates,used,blocked,preferred);
+  keepRecording(project,before);
+  if(recut)filled=expanded;
   if (filled) { project.output=undefined; project.outputNotice=undefined; }
   const missing = project.beats.flatMap((b,i) => b.missingFootage || b.placeholderFor || !byId.has(b.assetId) ? [i+1] : []);
   return {project,filled,remaining:missing.length,missing};

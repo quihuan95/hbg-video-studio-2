@@ -503,16 +503,20 @@ function App() {
     });
   }
   const [extraFile, setExtraFile] = useState("");
-  async function fillFromCache(analyzeSelected = false,beatId?:string) {
+  async function fillFromCache(analyzeSelected = false,beatId?:string,recut=false) {
     await run(async () => {
       if (!api) return;
       if (analyzeSelected) {
         if (!validAssets.some(a => a.id === extraFile)) throw new Error("Hãy chọn một file để phân tích thêm.");
         await api.analyzeSceneFile(project, extraFile);
       }
-      const result = await api.fillMissingScenes(project,beatId);
+      const result = await api.fillMissingScenes(project,beatId,recut);
       setProject(result.project);
       setProjects(prev => [result.project,...prev.filter(p => p.id !== result.project.id)]);
+      if(recut){
+        setNotice(result.filled?"Đã thêm "+(result.project.beats.length-project.beats.length)+" đoạn hình cho "+result.filled+" câu. Lời đọc và phụ đề được giữ nguyên.":"Không có thêm đoạn phù hợp cho các câu đang dùng một góc quay.");
+        return;
+      }
       if(beatId){
         const count=result.project.beats.length-project.beats.length+1;
         setNotice(result.filled?"Đã điền cảnh từ "+count+" đoạn đã lưu.":"Chưa đủ đoạn phù hợp trong nguồn được phép dùng. Hãy kiểm tra mô tả và quy tắc dùng lại.");
@@ -974,6 +978,9 @@ function App() {
                         {project.beats.length > 0 && <div className="export-actions">
                           <button type="button" className="secondary" disabled={busy || !missingCount}
                             onClick={() => fillFromCache()}>Tìm và điền từ footage đã lưu ({missingCount})</button>
+                          <button type="button" className="secondary" disabled={busy||backendBusy}
+                            title="Thêm góc quay cho câu đang dùng một đoạn hình. Chỉ dùng footage đã phân tích, giữ nguyên lời đọc và phụ đề."
+                            onClick={()=>fillFromCache(false,undefined,true)}>Chia cảnh theo lời thoại</button>
                           <button type="button" className="secondary" disabled={busy} onClick={()=>{
                             const suggestion="Sửa kịch bản theo footage đã phân tích trong dự án. Giữ chủ đề, ưu tiên giữ cảnh phù hợp, đổi hoặc gộp cảnh thiếu. Có thể rút ngắn video nếu cần. Nêu những gì đã thay đổi.";
                             setProject(prev=>({...prev,briefDraft:prev.briefDraft?.startsWith(suggestion)?prev.briefDraft:[suggestion,prev.briefDraft?.trim()].filter(Boolean).join("\n")}));
@@ -1617,9 +1624,9 @@ function SettingsModal({
           }}
         >
           <fieldset disabled={busy || saving}>
+            <AppUpdates/>
             <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
             <CapCutDestination/>
-            <AppUpdates/>
             <div className="config-transfer">
               <strong>Sao lưu / khôi phục config</strong>
               <p className="muted">Quy tắc dùng lại footage, model AI, Voice ID và voice model. Xuất theo các giá trị trong biểu mẫu; nhập sẽ áp dụng và lưu ngay.</p>

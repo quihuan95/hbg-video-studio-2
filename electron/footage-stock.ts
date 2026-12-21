@@ -148,7 +148,7 @@ export class FootageStock {
     for(const a of [...p.assets,...p.inactiveAssets??[]]) if(!a.placeholder && digest(a)) hashes.set(key(a.path),digest(a)!);
     return (file:string)=>hashes.get(key(file))||key(file);
   }
-  async fill(p:Project,shots:Shot[],signal?:AbortSignal,beatId?:string){
+  async fill(p:Project,shots:Shot[],signal?:AbortSignal,beatId?:string,recut=false){
     const identity=this.identities(p);
     const checkUse=this.checker(p);
     const excluded=new Set<string>();
@@ -185,7 +185,7 @@ export class FootageStock {
         if(!checkUse(file,start,duration))return false;
         excluded.add(file+"@"+start);
         return true;
-      },new Set(p.assets.map(a=>a.id)),labels,beatId);
+      },new Set(p.assets.map(a=>a.id)),labels,beatId,recut);
       const previous=new Map(p.beats.map(b=>[b.id,b]));
       const chosen=new Set(trial.beats.filter(b=>b.assetId!==previous.get(b.id)?.assetId || previous.get(b.id)?.missingFootage || previous.get(b.id)?.placeholderFor)
         .filter(b=>!b.missingFootage&&!b.placeholderFor).map(b=>b.assetId));
