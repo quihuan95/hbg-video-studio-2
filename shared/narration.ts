@@ -29,11 +29,19 @@ export function recordingText(p:Project){
 export function narrationCues(p:Project){
   const aligned=p.captionCues?.length===p.beats.length && (!p.voicePath || p.voiceSignature===voiceSignature(p));
   const cuts=timeline(p);
-  return narrationGroups(p.beats).map(g=>({
+  const translated = aligned && p.voicePath && p.englishSubtitles?.voicePath === p.voicePath
+    ? p.englishSubtitles.groups : [];
+  return narrationGroups(p.beats).flatMap((g,index)=>{
+    const chunks = translated.find(entry => entry.index === index && entry.voice === g.voice.trim())?.cues;
+    const lines = g.caption.split(/\r?\n/).map(line => line.trim());
+    if (chunks?.length && chunks.length === lines.length)
+      return chunks.map((cue,i)=>({...cue,text:lines[i]}));
+    return [{
     startMs:aligned?p.captionCues![g.i].startMs:cuts[g.i].timelineInMs,
     endMs:aligned?p.captionCues![g.last].endMs:cuts[g.last].timelineOutMs,
     text:g.caption
-  }));
+    }];
+  });
 }
 
 // Removing one picture must not remove part of a shared sentence.

@@ -98,6 +98,7 @@ export interface Project {
   voiceDurationMs?: number;
   independentCaptions?: boolean;
   captionCues?: Cue[];
+  englishSubtitles?: { voicePath: string; groups: { index: number; voice: string; cues: Cue[] }[] };
   updatedAt: string;
 }
 export interface Cue {

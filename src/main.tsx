@@ -351,20 +351,17 @@ function App() {
   const speech=groups.flatMap(g=>Array.from({length:g.last-g.i+1},()=>g));
   const spoken=groups.filter(g=>g.voice.trim());
   const untranslated=spoken.filter(g=>!g.caption.trim()).map(g=>g.i);
-  const attemptedTranslations=React.useRef(new Map<string,string>());
   const lastRepair=React.useRef("");
-  const [editingVoice,setEditingVoice]=useState(false);
-  function translate(indices:number[],scene=-1,automatic=false){
+  function translate(indices:number[],scene=-1){
     if(!indices.length || busy)return;
     if(indices.some(i=>speech[i].caption.trim()) &&
       !window.confirm(scene<0?"Dịch lại và thay phụ đề hiện có của tất cả cảnh có lời đọc?":"Thay phụ đề hiện có của cảnh này bằng bản dịch mới?"))return;
     void run(async()=>{
-      for(const i of indices)attemptedTranslations.current.set(project.id+":"+project.beats[i].id,speech[i].voice.trim());
       setTranslating(scene);
       try{
         const next=await api!.translateCaptions(project,indices);
         setProject(next);
-        setNotice((automatic && notice?notice+" ":"")+"Đã dịch phụ đề tiếng Anh cho "+indices.length+" cảnh. Giữ nguyên âm thanh và mốc thời gian.");
+        setNotice("Đã tạo phụ đề tiếng Anh theo dấu câu và mốc giọng đọc cho "+indices.length+" cảnh.");
       } finally {setTranslating(undefined);}
     });
   }
@@ -389,15 +386,7 @@ function App() {
       });
       return;
     }
-    if(tab!==2 || editingVoice || !status?.openaiConfigured)return;
-    const pending=untranslated.filter(i=>{
-      const b=project.beats[i];
-      return attemptedTranslations.current.get(project.id+":"+b.id)!==speech[i].voice.trim();
-    });
-    if(!pending.length)return;
-    const timer=setTimeout(()=>translate(pending,-1,true),250);
-    return ()=>clearTimeout(timer);
-  },[project,view,tab,busy,backendBusy,settingsOpen,editingVoice,status?.openaiConfigured]);
+  },[project,view,busy,backendBusy,settingsOpen]);
   function discuss(reference?:string){
     const request=project.briefDraft?.trim();
     if(!request)return;
@@ -411,12 +400,18 @@ function App() {
     if(!proposal)return;
     if((project.beats.length || project.scenePlan?.length) && !window.confirm("Thay kế hoạch và cảnh hiện tại bằng đề xuất này? Lời đọc đã tạo và bản dựng hiện tại sẽ được tách khỏi dự án. Các file đã xuất vẫn được giữ."))return;
     void step("applyPlan",{...project,duration:proposal.duration,ratio:proposal.ratio,scenePlan:proposal.rows,
-      beats:[],voicePath:undefined,voiceDurationMs:undefined,voiceSignature:undefined,captionCues:undefined,output:undefined,outputNotice:undefined,
+      beats:[],voicePath:undefined,voiceDurationMs:undefined,voiceSignature:undefined,captionCues:undefined,englishSubtitles:undefined,output:undefined,outputNotice:undefined,
       planChat:proposal.picks?project.planChat:{turns:project.planChat!.turns}});
   }
   async function step(action: "analyze" | "applyPlan" | "voice" | "render", input=project) {
     await run(async () => {
-      const p = await api![action](input);
+      let p = await api![action](input);
+      if (action === "voice" && status?.openaiConfigured) {
+        setProject(p);
+        setProjects(prev=>[p,...prev.filter(x=>x.id!==p.id)]);
+        setNotice("Đã lưu voice. Đang tạo phụ đề tiếng Anh theo mốc lời Việt…");
+        p = await api!.translateCaptions(p);
+      }
       setProject(p);
       setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
       if (action === "applyPlan") setTab(2);
@@ -448,6 +443,10 @@ function App() {
       if (!toCapCut && (!p.voicePath || p.voiceSignature !== voiceSignature(p))) {
         p = await api!.voice(p);
         setProject(p);
+        if(status?.openaiConfigured){
+          p=await api!.translateCaptions(p);
+          setProject(p);
+        }
       }
       if (toCapCut) {
         const folder = await api!.exportCapCut(p);
@@ -1027,11 +1026,11 @@ function App() {
                         </label>
                         <p className="muted">Video chính được phóng to và căn giữa trên nền mờ. Tắt để cắt hình phủ đầy khung.</p>
                         {!!spoken.length && <div className="caption-tools">
-                          <button type="button" className="secondary" disabled={busy}
+                          <button type="button" className="secondary" disabled={busy || !hasVoice}
                             onClick={()=>translate(untranslated.length?untranslated:spoken.map(({i})=>i))}>
                             <Languages size={16}/>{translating===-1?"Đang dịch…":untranslated.length?"Dịch phụ đề còn thiếu ("+untranslated.length+")":"Dịch lại toàn bộ phụ đề"}
                           </button>
-                          <small>Tự dịch các ô trống qua OpenAI khi vào Kịch bản. Chỉ gửi lời đọc, có thể phát sinh phí.</small>
+                          <small>{hasVoice ? "Mỗi dòng phụ đề đã dịch bám theo một cụm lời Việt. Giữ số dòng khi chỉnh bản dịch để giữ các mốc." : "Tạo voice từ lời Việt trước. App sẽ dùng timestamp ElevenLabs để chia và dịch từng cụm qua OpenAI."}</small>
                         </div>}
                         {error.includes("NEEDS_INPUT") && <div className="export-actions">
                           <button className="secondary" onClick={() => setTab(0)}>Bổ sung footage</button>
@@ -1186,14 +1185,13 @@ function App() {
                                 <label id={"narration-"+i}>
                                   Lời ElevenLabs{speech[i].last>i?" · Cảnh "+(i+1)+"–"+(speech[i].last+1):""}
                                   <textarea rows={3} value={speech[i].voice}
-                                    onFocus={()=>setEditingVoice(true)} onBlur={()=>setEditingVoice(false)}
                                     onChange={e=>update({beats:editNarration(project.beats,speech[i],"voice",e.target.value)})}/>
                                 </label>
                                 <div className="caption-field">
                                   <div className="caption-tools">
                                     <label htmlFor={"caption-"+i}>Phụ đề tiếng Anh</label>
-                                    <button type="button" className="secondary" disabled={busy || !speech[i].voice.trim()}
-                                      title="Dịch trọn lời đọc của phân đoạn" onClick={()=>translate([i],i)}>
+                                    <button type="button" className="secondary" disabled={busy || !hasVoice || !speech[i].voice.trim()}
+                                      title="Dịch từng cụm theo dấu câu và mốc voice" onClick={()=>translate([i],i)}>
                                       <Languages size={15}/>{translating===i?"Đang dịch…":speech[i].caption.trim()?"Dịch lại phân đoạn":"Dịch sang tiếng Anh"}
                                     </button>
                                   </div>

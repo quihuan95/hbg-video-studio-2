@@ -97,6 +97,14 @@ export const projectSchema = z.object({
   voiceSignature: text.optional(),
   voiceDurationMs: z.number().min(0).optional(),
   independentCaptions:z.boolean().optional(),
+  englishSubtitles: z.object({
+    voicePath: path,
+    groups: z.array(z.object({
+      index: z.number().int().nonnegative(),
+      voice: text,
+      cues: z.array(z.object({startMs:z.number().min(0),endMs:z.number().min(0),text})).max(10000),
+    })).max(500),
+  }).optional(),
   captionCues: z
     .array(
       z.object({ startMs: z.number().min(0), endMs: z.number().min(0), text }),

@@ -4,12 +4,33 @@ import { createProject, timeline, voiceSignature } from "../shared/types";
 import {
   cutToRecording,
   alignBeats,
+  alignSubtitlePhrases,
   selectVoiceAlignment,
   srtTime,
   validateTimeline,
   bodyDurationMs,
   fitVoiceTimeline,
 } from "../shared/video";
+test("English subtitles use each Vietnamese phrase's voice timing within a scene", () => {
+  const p = fixture();
+  p.beats[0].voice = "Giá 1,5 triệu, đúng không? Chốt nhé.";
+  const characters = [...recordingText(p)];
+  const starts = characters.map((_, i) => i * 0.1 + (i > 13 ? 0.4 : 0));
+  const voiceProject = { ...p, voicePath: "voice.mp3", voiceSignature: voiceSignature(p), voiceDurationMs: 5000 };
+  const phrases = alignSubtitlePhrases(voiceProject, { alignment: {
+    characters, character_start_times_seconds: starts,
+    character_end_times_seconds: starts.map(t=>t+0.075),
+  } });
+  assert.deepEqual(phrases[0].map(c=>c.text), ["Giá 1,5 triệu,", "đúng không?", "Chốt nhé."]);
+  assert.equal(phrases[0][1].startMs, Math.round(starts[characters.indexOf("đ")]*1000));
+  p.beats[0].caption = "It costs 1.5 million,\nright?\nLet's go.";
+  const exported = narrationCues({ ...voiceProject,
+    captionCues: [{ startMs:0,endMs:3800,text:p.beats[0].caption },{startMs:4000,endMs:4500,text:"HBG"}],
+    englishSubtitles: {voicePath:"voice.mp3",groups:[{index:0,voice:p.beats[0].voice,cues:phrases[0]}]},
+  });
+  assert.deepEqual(exported.slice(0,3).map(c=>c.text), ["It costs 1.5 million,", "right?", "Let's go."]);
+  assert.equal(exported[1].startMs, phrases[0][1].startMs);
+});
 const fixture = () => ({
   ...createProject(),
   duration: 6,

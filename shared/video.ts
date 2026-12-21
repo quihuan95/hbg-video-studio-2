@@ -148,6 +148,48 @@ export interface Alignment {
   character_start_times_seconds: number[];
   character_end_times_seconds: number[];
 }
+export function alignSubtitlePhrases(project: Project, response: {alignment?: Alignment; normalized_alignment?: Alignment}) {
+  const text = recordingText(project);
+  const alignment = [response.alignment,response.normalized_alignment].find(candidate =>
+    candidate?.characters?.join("") === text &&
+    candidate.characters.length === candidate.character_start_times_seconds?.length &&
+    candidate.characters.length === candidate.character_end_times_seconds?.length);
+  if (!alignment) throw new Error("Bản thu chưa có timestamp khớp lời Việt. Hãy tạo lại voice hoặc khôi phục cache ElevenLabs.");
+  let offset = 0;
+  let previousEnd = 0;
+  return narrationGroups(project.beats).map(group => {
+    const voice = group.voice.trim();
+    // Keep decimal separators inside the same phrase, and attach closing quotes.
+    const boundaries = /[,.!?;:…]+[”’"'»)]*|\n+/gu;
+    const spans: [number, number][] = [];
+    let start = 0;
+    for (const match of voice.matchAll(boundaries)) {
+      const end = match.index + match[0].length;
+      if (/^[.,]$/.test(match[0]) && /\d/.test(voice[match.index-1] || "") && /\d/.test(voice[end] || "")) continue;
+      spans.push([start,end]);
+      start=end;
+    }
+    if(start<voice.length)spans.push([start,voice.length]);
+    const positions = new Map<number,number>();
+    let units=0, character=offset;
+    for(const letter of voice){positions.set(units,character++);units+=letter.length;}
+    positions.set(units,character);
+    const cues = spans.flatMap(([left,right]) => {
+      const raw=voice.slice(left,right), phrase=raw.trim();
+      if(!/[\p{L}\p{N}]/u.test(phrase))return [];
+      const first=positions.get(left+raw.length-raw.trimStart().length)!;
+      const last=positions.get(left+raw.trimEnd().length)!-1;
+      const startMs=Math.max(previousEnd,Math.round(alignment.character_start_times_seconds[first]*1000));
+      const endMs=Math.min(project.voiceDurationMs ?? Infinity,Math.round(alignment.character_end_times_seconds[last]*1000));
+      if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)
+        throw new Error("Không đủ timestamp ElevenLabs để chia phụ đề tại dấu câu.");
+      previousEnd=endMs;
+      return [{startMs,endMs,text:phrase}];
+    });
+    offset=character+1;
+    return cues;
+  });
+}
 export function selectVoiceAlignment(
   project: Project,
   response: {
