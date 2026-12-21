@@ -139,8 +139,16 @@ let chatCalls=0,captionCalls=0;
 let rewriteRequests = 0;
 let rewriteQueue=[];
 let updateChecks=0;
+let feedbackReport;
+process.env.HBG_FEEDBACK_URL = "https://feedback-test.example";
+process.env.HBG_FEEDBACK_CODE = "test-feedback-access-code-0000";
 const originalFetch = global.fetch;
 global.fetch = async (url, options) => {
+  if (String(url) === "https://feedback-test.example/reports") {
+    assert.equal(options.headers.Authorization, "Bearer test-feedback-access-code-0000");
+    feedbackReport = JSON.parse(options.body);
+    return Response.json({ id: feedbackReport.id }, { status: 202 });
+  }
   if(String(url)==="https://github.com/quihuan95/hbg-video-studio-2/releases/latest/download/hbg-update.json"){updateChecks++;return new Response("",{status:404});}
   if(String(url)==="https://docs.google.com/document/d/ConfigExample01/export?format=txt")return new Response('{"reuse":{"reuseDays":30}}');
   if(String(url)==="https://drive.usercontent.google.com/download?id=ConfigExample02&export=download")return new Response('{"voiceModel":"eleven_multilingual_v2"}');
@@ -298,6 +306,27 @@ app.on("browser-window-created", (_event, window) => {
         window.webContents.executeJavaScript(
           `new Promise((resolve, reject) => { const started = Date.now(); const timer = setInterval(() => { if (${expression}) { clearInterval(timer); resolve(true); } else if(Date.now() - started > 5000) { clearInterval(timer); reject(new Error('UI readiness timeout '+${JSON.stringify(expression)})); } }, 20); })`,
         );
+      const feedbackUi = code => window.webContents.executeJavaScript(code, true);
+      await feedbackUi(`Array.from(document.querySelectorAll('.sidebar button')).find(b=>b.innerText.includes('Báo lỗi / Đề xuất tính năng')).click()`);
+      await waitFor("document.querySelector('.feedback-form button[type=submit]')?.disabled === false");
+      assert.ok(await feedbackUi("document.querySelector('.feedback-dialog')?.open"));
+      await feedbackUi(`(() => {
+        const form = document.querySelector('.feedback-form');
+        const title = form.querySelector('input:not([type])');
+        const description = form.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(title, 'Lỗi xuất thử');
+        title.dispatchEvent(new Event('input', { bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(description, 'Nội dung thử có sk_exampleabcdefghijkl');
+        description.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await feedbackUi("document.querySelector('.feedback-form').requestSubmit()");
+      for (let i = 0; i < 30 && !feedbackReport; i++) await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(feedbackReport?.title, "Lỗi xuất thử");
+      assert.doesNotMatch(feedbackReport.description, /sk_example/);
+      assert.equal(feedbackReport.version, require("../package.json").version);
+      await feedbackUi("document.querySelector('.feedback-dialog .modal-header button').click()");
+      console.log("PASS: feedback dialog sends a sanitized report through Electron IPC");
+      if (process.argv.includes("--feedback-only")) { clearTimeout(timeout); app.exit(0); return; }
       await waitFor("document.querySelector('.logo-preview img')?.naturalWidth>0 && document.querySelector('.outro-preview')?.readyState>=2");
       await window.webContents.executeJavaScript("document.querySelector('.outro-preview').play()",true);
       await waitFor("document.querySelector('.outro-preview').currentTime>0.05");

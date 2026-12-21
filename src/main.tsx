@@ -1,4 +1,6 @@
 import {AppUpdates} from "./AppUpdates";
+import { FeedbackDialog } from "./FeedbackDialog";
+import type { FeedbackKind } from "../shared/feedback";
 import {editNarration,narrationGroups,removePicture,timedSubtitleGroup} from "../shared/narration";
 import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
@@ -28,6 +30,7 @@ import {
   Film,
   FolderOpen,
   LayoutDashboard,
+  MessageSquarePlus,
   LoaderCircle,
   MonitorPlay,
   MoreHorizontal,
@@ -104,6 +107,7 @@ function App() {
   const [tab, setTab] = useState(0);
   const [view, setView] = useState<"editor" | "projects" | "stock" | "library">("editor");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: FeedbackKind; step: string; error: string }>();
   const [capcutPath, setCapcutPath] = useState(() => {
     try { return localStorage.getItem("hbg-capcut-draft-path") || ""; }
     catch { return ""; }
@@ -591,6 +595,10 @@ function App() {
               <small>Footage gốc được giữ trên máy</small>
             </div>
           </div>
+          <button onClick={() => setFeedback({ kind: "bug", step: view === "editor" ? tabs[tab] : "Workspace", error })}>
+            <MessageSquarePlus size={18} />
+            Báo lỗi / Đề xuất tính năng
+          </button>
           <button onClick={openSettings}>
             <Settings2 size={18} />
             Cài đặt ứng dụng
@@ -733,6 +741,8 @@ function App() {
               {error && (
                 <div role="alert" className="alert error">
                   <span>{error}</span>
+                  <button type="button" className="secondary feedback-report-error"
+                    onClick={() => setFeedback({ kind: "bug", step: tabs[tab], error })}>Báo lỗi</button>
                   <button
                     aria-label="Đóng thông báo"
                     onClick={() => setError("")}
@@ -1162,6 +1172,7 @@ function App() {
           </footer>
         </main>
       </div>
+      {feedback && <FeedbackDialog {...feedback} close={() => setFeedback(undefined)} />}
       {settingsOpen && (
         <SettingsModal
           status={status}

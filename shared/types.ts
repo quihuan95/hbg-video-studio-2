@@ -153,6 +153,8 @@ export type BriefSource = {
 };
 export interface UpdateState {current:string;folder:string;kind:"Setup"|"Portable";available?:string;size?:number;notice?:string}
 export interface StudioApi {
+  feedbackStatus(): Promise<{ available: boolean; needsCode: boolean; version: string }>;
+  submitFeedback(draft: import("./feedback").FeedbackDraft): Promise<{ id: string }>;
   proposeSceneReview(project: Project, beatId: string, request: string): Promise<import("./scene-review").ReviewProposal>;
   applySceneReview(project: Project, beatId: string, proposalId: string): Promise<Project>;
   updateApp(action:"status"|"choose"|"check"|"install"|"clear",version?:string):Promise<UpdateState>;

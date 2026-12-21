@@ -1,4 +1,5 @@
 import {lookup,newer,stage} from "./updates";
+import { feedbackEndpoint, sendFeedback } from "./feedback";
 import {sceneAngles,sceneEntrance,sizedTextCues,visualProject,type SceneReview} from "../shared/scene-review";
 import {scanPaths} from "./footage-paths";
 import {parseFootageMessage,type PathScan} from "../shared/footage-paths";
@@ -1385,6 +1386,11 @@ app
           throw new Error("IPC không hợp lệ.");
         return fn(...args);
       });
+    const appInfo = JSON.parse(await fs.readFile(path.resolve(__dirname, "../../package.json"), "utf8"));
+    const reports = feedbackEndpoint(process.env.HBG_FEEDBACK_URL || appInfo.hbgFeedbackEndpoint || "");
+    const reportCode = process.env.HBG_FEEDBACK_CODE?.trim() || "";
+    handle("feedback:status", () => ({ available: !!reports, needsCode: !reportCode, version: appInfo.version }));
+    handle("feedback:submit", draft => sendFeedback(draft, reports, reportCode, appInfo.version));
     async function brandDefaults() {
       let folder = path.join(app.getPath("downloads"), "Default");
       if(app.isPackaged && !await fs.stat(folder).catch(()=>null))folder=path.join(process.resourcesPath,"brand");
