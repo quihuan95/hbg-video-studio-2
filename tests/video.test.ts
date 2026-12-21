@@ -69,7 +69,7 @@ const fixture = () => ({
 });
 test("ElevenLabs: dùng alignment gốc khi normalized alignment thay đổi văn bản", () => {
   const p = fixture();
-  const chars = [...p.beats.map((b) => b.voice.trim()).join(" ")];
+  const chars = [...recordingText(p)];
   const original = {
     characters: chars,
     character_start_times_seconds: chars.map((_, i) => i * 0.2),
@@ -115,7 +115,7 @@ test("từ chối đoạn vượt nguồn, thiếu asset và tổng duration sai
 test("alignment ánh xạ phụ đề dịch theo câu voice và hỗ trợ Unicode", () => {
   const p = fixture();
   p.beats[0].voice = "Chào 👋";
-  const chars = [..."Chào 👋 HBG"];
+  const chars = [..."Chào 👋 Giờ Hắt Bê Gờ"];
   const cues = alignBeats(p, {
     characters: chars,
     character_start_times_seconds: chars.map((_, i) => i * 0.2),
@@ -123,8 +123,23 @@ test("alignment ánh xạ phụ đề dịch theo câu voice và hỗ trợ Unic
   });
   assert.deepEqual(cues, [
     { startMs: 0, endMs: 1100, text: "Hello" },
-    { startMs: 1400, endMs: 1900, text: "HBG" },
+    { startMs: 1400, endMs: (chars.length-1)*200+100, text: "HBG" },
   ]);
+});
+test("written brand name stays in subtitle source while timing follows the spoken name",()=>{
+  const p=fixture();
+  p.beats[0].voice="The HBG, xin chào.";
+  p.beats[1].voice="HBG tiếp tục.";
+  const text=recordingText(p);
+  assert.equal(text,"Giờ Hắt Bê Gờ, xin chào. Giờ Hắt Bê Gờ tiếp tục.");
+  assert.notEqual(voiceSignature(p),JSON.stringify(p.beats.map(b=>b.voice)));
+  const characters=[...text];
+  const alignment={characters,character_start_times_seconds:characters.map((_,i)=>i/10),
+    character_end_times_seconds:characters.map((_,i)=>(i+1)/10)};
+  const cues=alignSubtitlePhrases(p,{alignment});
+  assert.equal(cues[0][0].text,"The HBG,");
+  assert.equal(cues[0][1].startMs,[...text.slice(0,text.indexOf("xin chào"))].length*100);
+  assert.equal(cues[1][0].text,"HBG tiếp tục.");
 });
 test("từ chối alignment sai thay vì xuất timestamp giả", () => {
   assert.throws(

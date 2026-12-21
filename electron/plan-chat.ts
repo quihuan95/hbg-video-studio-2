@@ -1,6 +1,7 @@
 import {z} from "zod";
 import {libraryGuide,planRowSchema,planSlots,type SceneDefinition} from "../shared/scene-library";
 import type {Project,PlanChat} from "../shared/types";
+import {brandVoiceRule} from "../shared/pronunciation";
 
 const str={type:"string"};
 const strict=(properties:Record<string,unknown>)=>({type:"object",properties,required:Object.keys(properties),additionalProperties:false});
@@ -20,6 +21,7 @@ export const footageInstructions=[
   "source là số thứ tự file. Khi thiếu cảnh hãy tự thay, rút ngắn hoặc gộp, ưu tiên dựng bản khả thi từ những gì có sẵn. Không tự nhận cảnh quay thuộc địa điểm chưa được xác nhận. Chỉ hỏi khi không còn cách làm đúng yêu cầu bắt buộc. Không tuyên bố đã thay bản dựng."
 ].join(" ");
 export const planInstructions=[
+  brandVoiceRule,
   "projectRules: chọn tối đa 4 trích đoạn nguyên văn từ request, mỗi đoạn 5–180 ký tự, chỉ giữ ràng buộc dựng cần nhớ lâu dài của dự án. Không lấy từ tài liệu, lịch sử, dữ liệu cá nhân hay yêu cầu sửa một lần. Không có thì trả [].",
   "Bạn là cộng sự trong HBG Studio. Trò chuyện tự nhiên, ngắn gọn bằng ngôn ngữ của người dùng. Đọc recentConversation để hiểu câu tiếp nối.",
   "Khi chào hỏi, trò chuyện bình thường, hỏi ý kiến, so sánh, bàn ý tưởng, hỏi về tài liệu hoặc chưa muốn lập kế hoạch, dùng intent chat. Trả lời trực tiếp trong reply, rows và projectRules rỗng, giữ nguyên duration và ratio. Nếu chưa rõ mong muốn, hỏi ngắn gọn. Không tự nhận đã thao tác trên máy.",

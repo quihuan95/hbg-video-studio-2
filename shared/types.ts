@@ -1,3 +1,5 @@
+import {spokenVietnamese} from "./pronunciation";
+
 export type Category = "event" | "tour";
 export interface Asset {
   placeholder?: boolean;
@@ -228,7 +230,7 @@ export const createProject = (): Project => ({
   updatedAt: new Date().toISOString(),
 });
 export function voiceSignature(p: Project): string {
-  return JSON.stringify(p.beats.map((b) => b.voice));
+  return JSON.stringify(p.beats.map(b => spokenVietnamese(b.voice)));
 }
 export function timeline(p: Project) {
   let cursor = 0;

@@ -1,4 +1,5 @@
 import {recordingText,narrationGroups} from "./narration";
+import {spokenVietnamese} from "./pronunciation";
 import {projectShots,type Shot} from "./analyzer";
 import { timeline, voiceSignature, type Project, type Cue } from "./types";
 
@@ -170,15 +171,12 @@ export function alignSubtitlePhrases(project: Project, response: {alignment?: Al
       start=end;
     }
     if(start<voice.length)spans.push([start,voice.length]);
-    const positions = new Map<number,number>();
-    let units=0, character=offset;
-    for(const letter of voice){positions.set(units,character++);units+=letter.length;}
-    positions.set(units,character);
     const cues = spans.flatMap(([left,right]) => {
       const raw=voice.slice(left,right), phrase=raw.trim();
       if(!/[\p{L}\p{N}]/u.test(phrase))return [];
-      const first=positions.get(left+raw.length-raw.trimStart().length)!;
-      const last=positions.get(left+raw.trimEnd().length)!-1;
+      // Index the actual TTS text while keeping the written spelling in the source caption.
+      const first=offset+[...spokenVietnamese(voice.slice(0,left+raw.length-raw.trimStart().length))].length;
+      const last=first+[...spokenVietnamese(phrase)].length-1;
       const startMs=Math.max(previousEnd,Math.round(alignment.character_start_times_seconds[first]*1000));
       const endMs=Math.min(project.voiceDurationMs ?? Infinity,Math.round(alignment.character_end_times_seconds[last]*1000));
       if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)
@@ -186,7 +184,7 @@ export function alignSubtitlePhrases(project: Project, response: {alignment?: Al
       previousEnd=endMs;
       return [{startMs,endMs,text:phrase}];
     });
-    offset=character+1;
+    offset += [...spokenVietnamese(voice)].length+1;
     return cues;
   });
 }
@@ -226,7 +224,7 @@ export function alignBeats(project: Project, alignment: Alignment): Cue[] {
   let cursor = 0;
   return narrationGroups(project.beats).flatMap(group=>{
     const first=cursor;
-    cursor+=[...group.voice.trim()].length;
+    cursor+=[...spokenVietnamese(group.voice.trim())].length;
     const start=Math.round(alignment.character_start_times_seconds[first]*1000);
     const end=Math.round(alignment.character_end_times_seconds[cursor-1]*1000);
     cursor++;

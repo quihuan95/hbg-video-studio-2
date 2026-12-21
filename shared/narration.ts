@@ -1,4 +1,5 @@
 import {timeline,voiceSignature,type Project,type Beat} from "./types";
+import {spokenVietnamese} from "./pronunciation";
 
 export function narrationGroups(beats:Beat[]){
   const groups:{i:number;last:number;voice:string;caption:string}[]=[];
@@ -22,7 +23,7 @@ export function editNarration(beats:Beat[],group:NarrationGroup,field:"voice"|"c
 export function recordingText(p:Project){
   const groups=narrationGroups(p.beats);
   if(!groups.length||groups.some(g=>!g.voice.trim()))throw new Error("Mỗi phân đoạn cần có lời đọc trước khi tạo voice.");
-  return groups.map(g=>g.voice.trim()).join(" ");
+  return groups.map(g=>spokenVietnamese(g.voice.trim())).join(" ");
 }
 
 export function timedSubtitleGroup(p:Project, index:number, group:NarrationGroup) {
