@@ -144,35 +144,15 @@ small {
   align-items: center;
   padding: 0 11px 38px;
 }
-.brand-mark {
+.brand-logo {
   background: #123e67;
-  color: #fff;
-  width: 43px;
-  height: 43px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  border-radius: var(--ui-radius);
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -4px;
-  padding-right: 5px;
-}
-.brand-mark span {
-  color: #e4be4b;
-}
-.brand > div {
-  font-size: 18px;
-  letter-spacing: 1.3px;
-  font-weight: 800;
-}
-.brand > div > span {
+  box-sizing: border-box;
   display: block;
-  font-size: 9px;
-  letter-spacing: 2.2px;
-  font-weight: 550;
-  color: #8c97a6;
-  margin-top: 4px;
+  width: 164px;
+  max-width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  border-radius: var(--ui-radius);
 }
 .workspace-label {
   font-size: 9px;
@@ -1445,13 +1425,6 @@ footer span {
   .brand {
     padding-left: 5px;
     gap: 9px;
-  }
-  .brand > div {
-    font-size: 16px;
-  }
-  .brand-mark {
-    height: 37px;
-    width: 37px;
   }
   h1 {
     font-size: 28px;

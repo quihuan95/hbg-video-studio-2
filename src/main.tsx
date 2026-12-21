@@ -532,12 +532,7 @@ function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">
-            H<span>.</span>
-          </span>
-          <div>
-            THE HBG<span>SHORTS STUDIO</span>
-          </div>
+          <img className="brand-logo" src={new URL("./assets/hbg-sidebar-logo.png", import.meta.url).href} alt="The HBG Shorts Studio" />
         </div>
         <div className="workspace-label">
           WORKSPACE <span>V0.1</span>
