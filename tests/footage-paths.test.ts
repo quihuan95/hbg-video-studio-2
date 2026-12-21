@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseFootageMessage} from "../shared/footage-paths";
+import {parseFootageMessage,parseProjectSources} from "../shared/footage-paths";
+
+test("automatic setup extracts source links and local files before sending a brief",()=>{
+  const sheet="https://docs.google.com/spreadsheets/d/abcdefghijk/edit#gid=2";
+  const footage="https://example.com/clip.mp4?download=1";
+  const folder="Y:\\Video dự án";
+  assert.deepEqual(parseProjectSources(`Dựng video sự kiện\n${sheet}\n"${folder}"\n${footage}`),
+    {text:"Dựng video sự kiện",paths:[folder],links:[sheet,footage]});
+});
 
 test("Explorer paths are separated from the brief and Google links",()=>{
   const brief="Dựng tiệc 30 giây\nhttps://docs.google.com/document/d/test";

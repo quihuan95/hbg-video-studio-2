@@ -49,6 +49,8 @@ export interface Project {
   projectNotes?:string;
   briefDocuments?:BriefDocument[];
   briefDraft?:string;
+  importedLinks?: string[];
+  exportMode?: "capcut" | "mp4";
   genre?:string;
   keywordOpacity?: number;
   keywordSoundEnabled?: boolean;
@@ -150,6 +152,7 @@ export interface UpdateState {current:string;folder:string;kind:"Setup"|"Portabl
 export interface StudioApi {
   updateApp(action:"status"|"choose"|"check"|"install"|"clear",version?:string):Promise<UpdateState>;
   readBrief(link?:string):Promise<BriefSource|undefined>;
+  droppedSourcePath(file: File): string;
   googleBrief(action:"connect"|"disconnect"|"status"):Promise<boolean>;
   editStockLabels(files:string[],add:import("./stock-labels").StockLabel[],remove:import("./stock-labels").StockLabel[]):Promise<void>;
   setStockRemoved(files:string[],removed:boolean):Promise<void>;
@@ -189,13 +192,13 @@ export interface StudioApi {
   exportSettings(settings: Settings, includeKeys: boolean): Promise<string | undefined>;
   syncSettings(link:string):Promise<SettingsStatus>;
   importSettings(): Promise<SettingsStatus | undefined>;
-  analyze(project: Project): Promise<Project>;
+  analyze(project: Project, persist?: boolean): Promise<Project>;
   discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat>;
   applyPlan(project: Project): Promise<Project>;
   translateCaptions(project: Project, indices?: number[]): Promise<Project>;
   preparePlaceholders(project: Project): Promise<Project>;
   voice(project: Project): Promise<Project>;
-  render(project: Project): Promise<Project>;
+  render(project: Project, automatic?: boolean): Promise<Project>;
   saveVideoCopy(project: Project): Promise<Project>;
   exportPlan(project: Project): Promise<string | undefined>;
   capCutRoot(chooseIfMissing?:boolean):Promise<string|undefined>;
@@ -208,6 +211,10 @@ export interface StudioApi {
 }
 export const createProject = (): Project => ({
   backgroundFill: "blur",
+  useFootagePlaceholders: true,
+  soundEnabled: true,
+  transition: "auto",
+  beatSync: true,
   avoidRepeatedShots: true,
   version: 1,
   id: crypto.randomUUID(),

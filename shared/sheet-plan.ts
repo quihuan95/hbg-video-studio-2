@@ -1,4 +1,4 @@
-import {parseFootageMessage} from "./footage-paths";
+import {parseProjectSources} from "./footage-paths";
 import {planRowSchema,planSlots,type SceneDefinition,type PlanRow} from "./scene-library";
 import type {Project,PlanChat} from "./types";
 
@@ -38,7 +38,8 @@ export function sheetPaths(text:string){
   const h=rows.findIndex(r=>r.some(c=>timeHeader.test(c)));
   if(h<0)return [];
   const cols=rows[h].flatMap((c,i)=>/^(source\b|footage\b|đường dẫn\b|nguồn\b)/i.test(c)?[i]:[]);
-  return parseFootageMessage(rows.slice(h+1).flatMap(r=>cols.map(i=>r[i])).join("\n")).paths;
+  const {paths,links}=parseProjectSources(rows.slice(h+1).flatMap(r=>cols.map(i=>r[i])).join("\n"));
+  return [...paths,...links];
 }
 
 export function sheetPlan(text:string,p:Project,library:SceneDefinition[]):PlanChat["proposal"] {

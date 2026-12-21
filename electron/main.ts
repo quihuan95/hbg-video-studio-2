@@ -54,7 +54,7 @@ import { framingFilter } from "../shared/framing";
 import { readCloudSettings, exportConfig, importConfig, mergeSettings } from "./config";
 import { createJsx } from "./jsx-export";
 import { projectShots,analysisCounts,optionsSchema, PIPELINE } from "../shared/analyzer";
-import {localBrief,googleDocument,googleConfig} from "./brief-reader";
+import {localBrief,googleDocument,googleConfig,parseGoogleLink} from "./brief-reader";
 import * as briefAuth from "./brief-auth";
 import {PlanningSkills} from "./planning-skills";
 import {previousPlans} from "../shared/plan-memory";
@@ -302,14 +302,61 @@ async function importAssets(singleFile = false): Promise<Asset[]> {
     );
   return importMediaFiles(files);
 }
-async function importFootageLink(input: string, signal: AbortSignal) {
+async function importFootageLink(input: string, signal: AbortSignal, driveItem?: {id:string;name?:string;key?:string|null;token?:string}): Promise<Asset[]> {
   let url = new URL(input);
+  if (url.hostname === "drive.google.com" && !driveItem) {
+    const source = parseGoogleLink(input);
+    const token = await briefAuth.accessToken();
+    if (source.kind === "folder") {
+      if (!token) throw new Error("Kết nối Google Drive trong Cài đặt để đọc thư mục, hoặc dán link từng file công khai.");
+      const files: {id:string;name:string;resourceKey?:string}[] = [];
+      let pageToken = "";
+      do {
+        const params = new URLSearchParams({
+          q:`'${source.id}' in parents and trashed = false and (mimeType contains 'video/' or mimeType contains 'image/')`,
+          fields:"nextPageToken,files(id,name,resourceKey)",pageSize:"100",
+          supportsAllDrives:"true",includeItemsFromAllDrives:"true",...(pageToken?{pageToken}:{})
+        });
+        const headers:Record<string,string> = {Authorization:`Bearer ${token}`};
+        if(source.key)headers["X-Goog-Drive-Resource-Keys"]=source.id+"/"+source.key;
+        const result=await fetch("https://www.googleapis.com/drive/v3/files?"+params,{
+          headers,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)]),redirect:"error"
+        });
+        if(!result.ok)throw new Error("Không đọc được thư mục Google Drive. Kiểm tra quyền xem.");
+        const page=await result.json() as {files?:typeof files;nextPageToken?:string};
+        files.push(...(page.files??[]).filter(file=>/^[\w-]{10,200}$/.test(file.id) && /\.(mp4|mov|webm|jpe?g|png)$/i.test(file.name)));
+        if(files.length>5000)throw new Error("Thư mục vượt giới hạn 5.000 file footage.");
+        pageToken=page.nextPageToken||"";
+      } while (pageToken);
+      if(!files.length)throw new Error("Thư mục Drive chưa có video hoặc ảnh hỗ trợ.");
+      const assets:Asset[]=[];
+      for(const file of files) {
+        assets.push(...await importFootageLink(input,signal,{id:file.id,name:file.name,key:file.resourceKey,token}));
+      }
+      return assets;
+    }
+    driveItem={...source,token};
+  }
+  if(driveItem){
+    url=driveItem.token ? new URL(`https://www.googleapis.com/drive/v3/files/${driveItem.id}?alt=media&supportsAllDrives=true`) :
+      new URL("https://drive.usercontent.google.com/download");
+    if(!driveItem.token){
+      url.searchParams.set("id",driveItem.id);
+      url.searchParams.set("export","download");
+      if(driveItem.key)url.searchParams.set("resourcekey",driveItem.key);
+    }
+  }
   let response: Response | undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60 * 1000)]);
   for (let hop = 0; hop < 6; hop++) {
     if (url.protocol !== "https:" || url.username || url.password)
       throw new Error("Hãy dùng link HTTPS tải trực tiếp, không kèm thông tin đăng nhập.");
-    response = await fetch(url, {signal: deadline, redirect: "manual"});
+    const headers:Record<string,string> = {};
+    if(hop===0 && driveItem?.token && url.hostname==="www.googleapis.com"){
+      headers.Authorization=`Bearer ${driveItem.token}`;
+      if(driveItem.key)headers["X-Goog-Drive-Resource-Keys"]=driveItem.id+"/"+driveItem.key;
+    }
+    response = await fetch(url, {signal: deadline, redirect: "manual",headers});
     const next = response.headers.get("location");
     if (![301,302,303,307,308].includes(response.status) || !next) break;
     await response.body?.cancel();
@@ -321,8 +368,10 @@ async function importFootageLink(input: string, signal: AbortSignal) {
   const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   const allowedExtensions = /\.(mp4|mov|webm|jpe?g|png)$/i;
   const types: Record<string,string> = {"video/mp4":".mp4","video/quicktime":".mov","video/webm":".webm","image/jpeg":".jpg","image/png":".png"};
+  const attachmentName = response.headers.get("content-disposition")?.match(/filename="?([^";]+)"?/i)?.[1];
+  const originalName = driveItem?.name || attachmentName || url.pathname;
   const extension = (mime && types[mime]) || (mime === "application/octet-stream"
-    ? allowedExtensions.exec(url.pathname)?.[0]?.toLowerCase() : undefined);
+    ? allowedExtensions.exec(originalName)?.[0]?.toLowerCase() : undefined);
   const limit = 1024 ** 3;
   if (!extension || Number(response.headers.get("content-length")) > limit) {
     await response.body.cancel();
@@ -330,7 +379,7 @@ async function importFootageLink(input: string, signal: AbortSignal) {
       "Link chưa trả về video hoặc ảnh hỗ trợ. Hãy dùng link tải trực tiếp hoặc chọn file trên máy.");
   }
   const folder = path.join(dataDir(), "footage-downloads", randomUUID());
-  const filename = path.basename(url.pathname, path.extname(url.pathname)).replace(/[^a-z0-9_-]/gi, "_").slice(0,80) || "footage";
+  const filename = path.basename(originalName, path.extname(originalName)).replace(/[^a-z0-9_-]/gi, "_").slice(0,80) || "footage";
   const target = path.join(folder, filename + extension);
   try {
     await fs.mkdir(folder, {recursive:true});
@@ -491,7 +540,6 @@ async function analyze(p: Project): Promise<Project> {
   for (const a of assets) {
     a.description = projectShots([a],snapshot.shots).filter(s=>s.semantic).map(s => JSON.stringify({startMs: s.startMs, endMs: s.endMs, ...s.semantic})).join("\n").slice(0, 20000);
   }
-  await saveProject(p);
   return p;
 }
 function projectShotsForPlan(p:Project){
@@ -536,7 +584,12 @@ async function applyPlan(p: Project): Promise<Project> {
     if(JSON.stringify(rows)!==JSON.stringify(proposal.rows)||p.beats.length!==rows.length)
       throw new Error("Kịch bản đã thay đổi. Hãy sửa lại đề xuất theo footage.");
     const options=await projectOptions(p);
-    if(!options.length)throw new Error("Dự án thiếu footage đã phân tích. Bản cũ vẫn được giữ.");
+    if(!options.length){
+      delete p.planChat!.proposal;
+      delete p.planChat!.memoryKey;
+      delete p.planChat!.footageMode;
+      return preparePlaceholders(p);
+    }
     const fixed=repairFootagePlan(p,rows,proposal.picks,options,false);
     p.scenePlan=fixed.rows;
     p.duration=fixed.duration;
@@ -784,7 +837,7 @@ async function translateCaptions(p: Project, indices?:number[]): Promise<Project
   p.output = undefined;
   return p;
 }
-async function render(p: Project): Promise<Project> {
+async function render(p: Project, automatic = false): Promise<Project> {
   await readOutro(p);
   await restoreRecording(p);
   if (
@@ -800,7 +853,9 @@ async function render(p: Project): Promise<Project> {
     throw new Error(
       "Cần tạo voice cho bản lời thoại hiện tại trước khi xuất MP4.",
     );
-  const r = await dialog.showSaveDialog(win, {
+  const safeTitle=(p.title || "HBG Shorts").replace(/[<>:"/\\|?*\x00-\x1f]/g,"-").trim().slice(0,100);
+  const r = automatic ? {filePath:path.join(app.getPath("downloads"),(safeTitle || "HBG Shorts")+"-HBG.mp4")} :
+    await dialog.showSaveDialog(win, {
     defaultPath: "hbg-short.mp4",
     filters: [{ name: "MP4", extensions: ["mp4"] }],
   });
@@ -1169,7 +1224,7 @@ function status() {
     secureStorage: safeStorage.isEncryptionAvailable(),
   };
 }
-async function job(p: unknown, fn: (p: Project) => Promise<Project>) {
+async function job(p: unknown, fn: (p: Project) => Promise<Project>, automaticRender = false, persist = true) {
   if (controller || shotAnalyzer?.busy) throw new Error("Một tác vụ khác đang chạy.");
   controller = new AbortController();
   try {
@@ -1180,8 +1235,8 @@ async function job(p: unknown, fn: (p: Project) => Promise<Project>) {
       repairDuplicateFootage(parsed);
       stock.validate(parsed);
     }
-    const result = await fn(parsed);
-    await saveProject(result);
+    const result = await (fn === render ? render(parsed,automaticRender) : fn(parsed));
+    if(persist)await saveProject(result);
     progress("done", "Hoàn tất", 100);
     return result;
   } finally {
@@ -1613,7 +1668,7 @@ app
       if (controller || shotAnalyzer?.busy) throw new Error("Một tác vụ đang chạy. Hãy nhập cấu hình sau khi hoàn tất.");
       return persistSettings(next);
     });
-    handle("job:analyze", (p) => job(p, analyze));
+    handle("job:analyze", (p, persist) => job(p, analyze,false,persist !== false));
     handle("assets:outro-info", (file) =>
       outroDuration(z.string().parse(file)),
     );
@@ -1626,7 +1681,11 @@ app
       return briefAuth.connected();
     });
     handle("brief:read",async link=>{
-      if(link!==undefined)return googleDocument(z.string().trim().max(4096).parse(link),await briefAuth.accessToken());
+      if(link!==undefined){
+        const source=z.string().trim().max(4096).parse(link);
+        if(path.isAbsolute(source) && /\.(docx?|xlsx?|csv|txt)$/i.test(source))return localBrief(source);
+        return googleDocument(source,await briefAuth.accessToken());
+      }
       const result=await dialog.showOpenDialog(win,{title:"Chọn tài liệu để lập phân cảnh",properties:["openFile"],filters:[{name:"Word, Excel và văn bản",extensions:["doc","docx","xls","xlsx","csv","txt"]}]});
       if(result.filePaths[0])return localBrief(result.filePaths[0]);
     });
@@ -1709,7 +1768,7 @@ app
       z.array(z.number().int().nonnegative()).max(200).optional().parse(indices))));
     handle("job:placeholders", p => job(p, preparePlaceholders));
     handle("job:voice", (p) => job(p, voice));
-    handle("job:render", (p) => job(p, render));
+    handle("job:render", (p, automatic) => job(p, render, automatic === true));
     handle("job:save-video-copy", (p) => job(p, saveVideoCopy));
     handle("job:active", () => !!controller || shotAnalyzer.busy);
     handle("job:cancel", () => { controller?.abort(); shotAnalyzer.control("cancel"); });

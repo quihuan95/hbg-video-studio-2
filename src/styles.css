@@ -1743,6 +1743,15 @@ body:has(.scene-dialog[open]) { overflow:hidden; }
 .brief-log p:nth-child(odd) { margin-left:auto; background:#223f61; color:white; }
 .brief-proposal { margin-top:16px; padding:16px; border:1px solid #d3e1ef; border-radius: var(--ui-radius); }
 .brief-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.brief-submit-row { margin-top: 4px; padding-bottom: 16px; }
+.project-settings-section { padding: 12px 14px; margin-bottom: 12px; border: 1px solid #d5e1ef; border-radius: var(--ui-radius); }
+.project-settings-section > summary { cursor: pointer; font-weight: 700; }
+.project-settings-section[open] > summary { margin-bottom: 14px; }
+.project-settings-section .capcut-destination { margin-bottom: 0; }
+.project-appearance .brand-heading { margin-top: 0; padding-top: 0; border-top: 0; }
+.project-appearance .brand-asset :is(.logo-preview, video) { height: 120px; }
+.project-appearance .brand-asset .logo-preview.enlarged { height: 240px; }
+.project-appearance #ratio-heading { font-size: 15px; margin: 16px 0 8px; }
 .brief-list > div { border-top:1px solid #e1eaf3; padding:12px 0; margin-top:8px; overflow-wrap:anywhere; }
 .brief-list p { color:#425670; font-size:13px; white-space:pre-wrap; }
 .brief-list small { color:#136362; }

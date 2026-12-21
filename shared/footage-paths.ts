@@ -4,6 +4,16 @@ export interface PathScan {
   sources:{input:string;resolved?:string;count:number;warning?:string}[];
 }
 
+export function parseProjectSources(input: string) {
+  const links = new Set<string>();
+  const withoutLinks = input.replace(/https:\/\/[^\s<>"“”]+/gi, raw => {
+    const link = raw.replace(/[),.;!?]+$/u, "");
+    links.add(link);
+    return raw.slice(link.length);
+  });
+  return {...parseFootageMessage(withoutLinks), links:[...links]};
+}
+
 // A quoted path can be embedded in a sentence. An unquoted folder with spaces
 // runs to the end of its line, as in Windows Explorer's Copy as path.
 export function parseFootageMessage(message:string){

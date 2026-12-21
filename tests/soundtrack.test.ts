@@ -25,7 +25,7 @@ test("Tour soundtrack follows edits, respects custom outro and stays inside the 
 test("Disabled and legacy sound settings remain silent until enabled",()=>{
   const p=demo();
   assert.deepEqual(soundPlan({...p,soundEnabled:false}),[]);
-  assert.deepEqual(soundPlan({...p,musicPath:"legacy.wav"}),[]);
+  assert.deepEqual(soundPlan({...p,soundEnabled:undefined,musicPath:"legacy.wav"}),[]);
   assert.match(soundPlan({...p,beats:p.beats.map(b=>({...b,sceneCodes:["SC07"]}))})[0].file,/Event/);
 });
 

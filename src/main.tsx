@@ -4,22 +4,21 @@ import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
 import {addSources} from "../shared/project-sources";
+import {parseProjectSources} from "../shared/footage-paths";
+import {sheetPaths,sheetPlan} from "../shared/sheet-plan";
 import {defaultReuse} from "../shared/types";
 ﻿import { PlanChatPanel } from "./PlanChat";
 import { StockView, ReuseRules } from "./StockView";
-import { SceneLibrary, ScenePlan } from "./SceneLibrary";
+import { SceneLibrary } from "./SceneLibrary";
 import { groupsFrom, defaultLibrary } from "../shared/scene-library";
 import { ScenePreview } from "./ScenePreview";
-import {bridges,builtins,musicFor,type AudioItem} from "../shared/mix";
 import {wantsFootage} from "../shared/plan-intent";
 import {usesTour} from "../shared/scene-library";
-import {hasSound,soundPlan} from "../shared/soundtrack";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
   ArrowRight,
-  AudioLines,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -27,7 +26,6 @@ import {
   Download,
   Film,
   FolderOpen,
-  Languages,
   LayoutDashboard,
   LoaderCircle,
   MonitorPlay,
@@ -55,9 +53,7 @@ import {
   type Progress,
 } from "../shared/types";
 import "./styles.css";
-import { optionsSchema } from "../shared/analyzer";
 import { FootageAnalyzer } from "./FootageAnalyzer";
-import { MissingSceneAnalysis } from "./MissingSceneAnalysis";
 import { FootagePicker } from "./FootagePicker";
 import { sceneDescription } from "../shared/scene-description";
 declare global {
@@ -99,83 +95,13 @@ function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
   </section>;
 }
 
-function AudioLibrary({p,update,back}:{p:Project;update:(patch:Partial<Project>)=>void;back:()=>void}){
-  const [items,setItems]=useState<AudioItem[]>([]);
-  const [kind,setKind]=useState<AudioItem["kind"]>("music");
-  const [loading,setLoading]=useState(false);
-  const [error,setError]=useState("");
-  async function refresh(add?:AudioItem["kind"]){
-    setLoading(true);setError("");
-    try{setItems(await api!.libraryAudio(add));}
-    catch(e){setError(String(e));}
-    finally{setLoading(false);}
-  }
-  useEffect(()=>{void refresh();},[]);
-  const selected=kind==="music"?p.musicChoice:p.sfxChoice;
-  function choose(item?:AudioItem){
-    const value=item?{...item,url:undefined}:undefined;
-    update(kind==="music"?{musicChoice:value,soundEnabled:true}:{sfxChoice:value,soundEnabled:true});
-  }
-  return <section className="card audio-library">
-    <div className="section-heading"><div className="section-icon"><AudioLines/></div>
-      <div><h2>Thư viện âm thanh</h2><p>Chọn cho {p.title||"dự án hiện tại"}. File bạn thêm được lưu trên máy để dùng cho các video sau.</p></div>
-      <button className="secondary" onClick={back}>Về bản dựng</button>
-    </div>
-    <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
-      <button className={kind==="music"?"primary":"secondary"} onClick={()=>setKind("music")}>Nhạc nền</button>
-      <button className={kind==="sfx"?"primary":"secondary"} onClick={()=>setKind("sfx")}>Hiệu ứng âm thanh</button>
-      <button className="secondary" disabled={loading} onClick={()=>refresh(kind)}>{loading?"Đang đọc…":kind==="music"?"+ Thêm nhạc":"+ Thêm SFX"}</button>
-      <button className="secondary" onClick={()=>choose()}>{selected?"Đặt lại tự động":"✓ Tự động"}</button>
-    </div>
-    <p>{kind==="music"?"Nhập tối đa 10 phút đầu. BPM của nhạc nhập là ước tính.":"Nhập tối đa 10 giây đầu. Mỗi lần chuyển cảnh dùng tối đa 2,5 giây của âm thanh đã chọn."}</p>
-    {error&&<div role="alert">{error}</div>}
-    <div className="audio-grid">
-      {[...items,...builtins].filter(a=>a.kind===kind).map(a=>{
-        const active=a.file===selected?.file;
-        return <div key={a.file} className="info-note" style={{display:"grid",gap:12,margin:0,outline:active?"2px solid #3158a4":undefined}}>
-          <strong style={{overflowWrap:"anywhere"}}>{a.name} · {a.bpm?a.bpm+" BPM":a.duration/1000+"s"}</strong>
-          <audio controls preload="none" style={{width:"100%"}} src={a.url?media(a.url):"./audio/"+a.file}
-            onPlay={e=>{const player=e.currentTarget;document.querySelectorAll("audio").forEach(other=>{if(other!==player)other.pause();});}}/>
-          <button className={active?"primary":"secondary"} aria-pressed={active} onClick={()=>choose(a)}>{active?"✓ Đã chọn":kind==="music"?"Dùng làm nhạc nền":"Dùng khi chuyển cảnh"}</button>
-        </div>;
-      })}
-    </div>
-  </section>;
-}
-
-function SoundPanel({p,busy,toggle}:{p:Project;busy:boolean;toggle:(value:boolean)=>void}){
-  const [src,setSrc]=useState("");
-  const [loading,setLoading]=useState(false);
-  const [error,setError]=useState("");
-  const [music,...effects]=soundPlan(p);
-  async function listen(){
-    setLoading(true);
-    setError("");
-    try{setSrc(await api!.previewSound(p));}
-    catch(e){setError(String(e));}
-    finally{setLoading(false);}
-  }
-  return <div className="info-note sound-options">
-    <label className="script-switch-row">
-      <strong>Nhạc nền và hiệu ứng tự động</strong>
-      <span className="script-switch"><input type="checkbox" role="switch" checked={hasSound(p)} disabled={busy||loading} onChange={e=>toggle(e.target.checked)}/><span className="script-switch-track" aria-hidden="true"/></span>
-    </label>
-    {music && <>
-      <span>{musicFor(p).name+(musicFor(p).bpm?" · "+musicFor(p).bpm+" BPM":"")} · {effects.length} hiệu ứng theo kịch bản. Nhạc giảm khi có lời đọc. CapCut tách riêng các track.</span>
-      {src?<audio controls autoPlay style={{width:"100%"}} src={media(src)} onError={()=>setError("Không phát được bản nghe thử.")}/>:
-        <button type="button" className="secondary" style={{justifySelf:"start"}} disabled={busy||loading} onClick={listen}>{loading?"Đang phối âm…":"Nghe thử nhạc và hiệu ứng"}</button>}
-      {error && <span role="alert">{error}</span>}
-    </>}
-  </div>;
-}
-
 function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(createProject);
   const [brand, setBrand] = useState<Partial<Project>>({});
   const newProject = () => ({ ...createProject(), ...brand, brandApplied: Object.keys(brand).length > 0 });
   const [tab, setTab] = useState(0);
-  const [view, setView] = useState<"editor" | "projects" | "stock" | "library" | "audio">("editor");
+  const [view, setView] = useState<"editor" | "projects" | "stock" | "library">("editor");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [capcutPath, setCapcutPath] = useState(() => {
     try { return localStorage.getItem("hbg-capcut-draft-path") || ""; }
@@ -346,25 +272,9 @@ function App() {
     setView("editor");
     setTab(0);
   }
-  const [translating,setTranslating]=useState<number>();
   const groups=narrationGroups(project.beats);
   const speech=groups.flatMap(g=>Array.from({length:g.last-g.i+1},()=>g));
-  const spoken=groups.filter(g=>g.voice.trim());
-  const untranslated=spoken.filter(g=>!g.caption.trim()).map(g=>g.i);
   const lastRepair=React.useRef("");
-  function translate(indices:number[],scene=-1){
-    if(!indices.length || busy)return;
-    if(indices.some(i=>speech[i].caption.trim()) &&
-      !window.confirm(scene<0?"Dịch lại và thay phụ đề hiện có của tất cả cảnh có lời đọc?":"Thay phụ đề hiện có của cảnh này bằng bản dịch mới?"))return;
-    void run(async()=>{
-      setTranslating(scene);
-      try{
-        const next=await api!.translateCaptions(project,indices);
-        setProject(next);
-        setNotice("Đã tạo phụ đề tiếng Anh theo dấu câu và mốc giọng đọc cho "+indices.length+" cảnh.");
-      } finally {setTranslating(undefined);}
-    });
-  }
   useEffect(()=>{
     if(!api || view!=="editor" || busy || backendBusy || settingsOpen || !project.beats.length)return;
     const assets=new Map(project.assets.map(a=>[a.id,a]));
@@ -387,63 +297,135 @@ function App() {
       return;
     }
   },[project,view,busy,backendBusy,settingsOpen]);
-  function discuss(reference?:string){
-    const request=project.briefDraft?.trim();
+  async function prepareInputs(input: Project, message: string, keep: (next:Project)=>void) {
+    let p = input;
+    const source = parseProjectSources(message);
+    const knownLinks = new Set(p.importedLinks);
+    const failures: string[] = [];
+    async function persist(next: Project) {
+      await api!.save(next);
+      p=next;
+      keep(p);
+    }
+    function useAssets(assets: Asset[]) {
+      return persist({...p,...addSources(p,assets),projectSourcesOnly:true,allowStockFallback:false});
+    }
+    const localDocs = source.paths.filter(file=>/\.(docx?|xlsx?|csv|txt)$/i.test(file));
+    async function readDocument(location: string) {
+      const document = await api!.readBrief(location);
+      const page = document?.pages.find(item=>item.text.includes("\t") && /time\s*(?:line|code)/i.test(item.text)) || document?.pages[0];
+      if(!page?.text.trim())throw new Error("Không tìm thấy nội dung đọc được.");
+      if(page.text.length>20000)throw new Error("Tài liệu vượt 20.000 ký tự. Hãy gửi trang tính hoặc tài liệu ngắn hơn.");
+      if(p.briefDocuments?.some(d=>d.text===page.text))return;
+      const proposal = sheetPlan(page.text,p,library);
+      await persist({...p,briefDocuments:[...p.briefDocuments??[],{
+        name:document?.name || (location.includes("/spreadsheets/") ? "Google Sheets" : basename(location) || "Tài liệu"),
+        text:page.text,enabled:true
+      }],...(proposal?{planChat:{turns:p.planChat?.turns??[],proposal}}:{})});
+    }
+    const processLink = async (link: string, footageOnly = false) => {
+      if(knownLinks.has(link))return;
+      try {
+        if(!footageOnly && /^https:\/\/docs\.google\.com\//i.test(link))await readDocument(link);
+        else if(!footageOnly && /^https:\/\/drive\.google\.com\//i.test(link)){
+          let assets: Asset[];
+          try { assets=await api!.importFootageLink(link); }
+          catch(mediaError) {
+            try { await readDocument(link); assets=[]; }
+            catch { throw mediaError; }
+          }
+          if(assets.length){
+            const valid=assets.filter(a=>!a.error);
+            if(!valid.length)throw new Error(assets[0].error || "Không đọc được footage.");
+            await useAssets(valid);
+          }
+        } else {
+          const assets=await api!.importFootageLink(link);
+          const valid=assets.filter(a=>!a.error);
+          if(!valid.length)throw new Error(assets[0]?.error || "Không đọc được footage.");
+          await useAssets(valid);
+        }
+        knownLinks.add(link);
+        await persist({...p,importedLinks:[...knownLinks]});
+      } catch(error) { failures.push((error as Error).message); }
+    };
+    for(const file of localDocs) {
+      try { await readDocument(file); } catch(error) { failures.push((error as Error).message); }
+    }
+    for(const link of source.links) await processLink(link);
+    const tableSources = parseProjectSources((p.briefDocuments??[]).filter(doc=>doc.enabled)
+      .flatMap(doc=>sheetPaths(doc.text)).join("\n"));
+    const paths=[...new Set([...source.paths.filter(file=>!localDocs.includes(file)),...tableSources.paths])];
+    if(paths.length){
+      const scan=await api!.scanFootagePaths(paths);
+      const known=new Set([...p.assets,...p.inactiveAssets??[]].map(a=>a.path.toLowerCase()));
+      const files=scan.files.filter(file=>!known.has(file.toLowerCase()));
+      scan.sources.filter(item=>!item.resolved && item.warning).forEach(item=>failures.push(item.input+" · "+item.warning));
+      if(files.length){
+        const assets=await api!.importScanned(scan.id,files);
+        const valid=assets.filter(asset=>!asset.error);
+        if(valid.length) await useAssets(valid);
+        assets.filter(asset=>asset.error).forEach(asset=>failures.push(asset.name+" · "+asset.error));
+      }
+    }
+    for(const link of tableSources.links)await processLink(link,true);
+    if(failures.length)throw new Error("Có nguồn chưa đọc được. Kiểm tra nguồn ở bước Thiết lập.\n"+failures.join("\n"));
+    return {project:p,request:source.text};
+  }
+
+  function discuss(reference?:string, pasted?:string){
+    const request=(pasted ?? project.briefDraft)?.trim();
     if(!request)return;
     void run(async()=>{
-      const planChat=await api!.discussPlan(project,request,reference);
-      setProject(prev=>prev.id===project.id?{...prev,planChat,briefDraft:""}:prev);
+      const input={...project,briefDraft:request};
+      await api!.save(input);
+      setProject(input);
+      const prepared=await prepareInputs(input,request,setProject);
+      let p=prepared.project;
+      if (wantsFootage(prepared.request) && p.assets.some(a=>!a.error&&!a.placeholder)) {
+        setTab(1);
+        p=await api!.analyze(p);
+        setProject(p);
+        setTab(0);
+      }
+      const prompt=prepared.request || (!p.planChat?.proposal && p.briefDocuments?.length ? "Lập đề xuất kịch bản và các phân đoạn dựa trên tài liệu vừa nhập." : "");
+      const planChat=prompt ? await api!.discussPlan(p,prompt,reference) : p.planChat;
+      const next={...p,planChat,briefDraft:""};
+      await api!.save(next);
+      setProject(next);
+      if(!prompt)setNotice("Đã đọc nguồn. Kiểm tra kịch bản và chọn phương thức xuất ở Thiết lập.");
     });
   }
   function useProposal(){
     const proposal=project.planChat?.proposal;
     if(!proposal)return;
     if((project.beats.length || project.scenePlan?.length) && !window.confirm("Thay kế hoạch và cảnh hiện tại bằng đề xuất này? Lời đọc đã tạo và bản dựng hiện tại sẽ được tách khỏi dự án. Các file đã xuất vẫn được giữ."))return;
-    void step("applyPlan",{...project,duration:proposal.duration,ratio:proposal.ratio,scenePlan:proposal.rows,
+    void generate({...project,duration:proposal.duration,ratio:proposal.ratio,scenePlan:proposal.rows,
       beats:[],voicePath:undefined,voiceDurationMs:undefined,voiceSignature:undefined,captionCues:undefined,englishSubtitles:undefined,output:undefined,outputNotice:undefined,
       planChat:proposal.picks?project.planChat:{turns:project.planChat!.turns}});
   }
-  async function step(action: "analyze" | "applyPlan" | "voice" | "render", input=project) {
+  async function generate(input = project) {
     await run(async () => {
-      let p = await api![action](input);
-      if (action === "voice" && status?.openaiConfigured) {
-        setProject(p);
-        setProjects(prev=>[p,...prev.filter(x=>x.id!==p.id)]);
-        setNotice("Đã lưu voice. Đang tạo phụ đề tiếng Anh theo mốc lời Việt…");
-        p = await api!.translateCaptions(p);
-      }
-      setProject(p);
-      setProjects((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
-      if (action === "applyPlan") setTab(2);
-      if (action === "render") setTab(3);
-      if(action==="applyPlan"){
-        const missing=p.beats.filter(b=>b.missingFootage).length;
-        const placeholders=p.beats.filter(b=>b.placeholderFor).length;
-        setNotice("Đã tạo "+p.beats.length+" cảnh, tìm được footage cho "+(p.beats.length-missing-placeholders)+" cảnh. "+
-          (placeholders?placeholders+" cảnh dùng placeholder. ":"")+(missing?"Còn thiếu "+missing+" cảnh.":""));
-      } else setNotice(p.outputNotice || "Hoàn tất. Dự án đã được lưu.");
-    });
-  }
-  const [footageRequest, setFootageRequest] = useState<{projectId:string; toCapCut:boolean; missing:number[]}>();
-  const [footageLink, setFootageLink] = useState("");
-  async function generate(toCapCut = false, source?: "link" | "file" | "folder") {
-    await run(async () => {
-      let p = project;
+      let p: Project = {
+        ...input,
+        useFootagePlaceholders: true,
+        backgroundFill: "blur",
+        soundEnabled: true,
+        transition: "auto",
+        beatSync: true,
+        beats: input.beats.map(beat => ({...beat, usePlaceholder: undefined})),
+      };
+      const toCapCut = p.exportMode !== "mp4";
       const keep = (next: Project) => {
         p = next;
         setProject(next);
         setProjects(previous=>[next,...previous.filter(item=>item.id!==next.id)]);
       };
-      if (source) {
-        const imported = source === "link" ? await api!.importFootageLink(footageLink.trim())
-          : await api!.importFootage(source === "file");
-        if (!imported.length) return;
-        const usable = imported.filter(asset=>!asset.error);
-        if (!usable.length) throw new Error(imported[0].error || "Không đọc được footage.");
-        const next = {...p,...addSources(p,usable)};
-        await api!.save(next);
-        keep(next);
-        setFootageLink("");
+      if (p.briefDraft?.trim()) {
+        const prepared=await prepareInputs(project,p.briefDraft,setProject);
+        const {assets,inactiveAssets,briefDocuments,importedLinks,projectSourcesOnly,allowStockFallback}=prepared.project;
+        p={...p,assets,inactiveAssets,briefDocuments,importedLinks,projectSourcesOnly,allowStockFallback,
+          briefDraft:prepared.request,planChat:input===project?prepared.project.planChat:p.planChat};
       }
       if (!p.beats.length) {
         if (!p.scenePlan?.length && !p.scriptInput?.trim()) {
@@ -452,123 +434,72 @@ function App() {
             if (!brief) { backToChat(); throw new Error("Nhập brief hoặc lời Việt để bắt đầu dựng video."); }
             setNotice("Đang lên kịch bản…");
             const planChat = await api!.discussPlan(p,brief);
-            keep({...p,planChat});
-            if (!planChat.proposal) {
-              await api!.save(p);
-              setTab(0);
-              return;
-            }
+            keep({...p,planChat,briefDraft:""});
+            await api!.save(p);
+            setTab(0);
+            if(planChat.proposal)setNotice("Kiểm tra phân đoạn rồi bấm Duyệt và dựng tự động.");
+            return;
           }
           const proposal = p.planChat!.proposal!;
           p = {...p,scenePlan:proposal.rows,duration:proposal.duration,ratio:proposal.ratio};
         }
-        setNotice("Đang xây phân cảnh và tìm footage đã phân tích…");
+      }
+      if(toCapCut && !await api!.capCutRoot(true)) {
+        setTab(0);
+        return;
+      }
+      if (p.assets.some(a=>!a.error&&!a.placeholder)) {
+        setTab(1);
+        setNotice("Đang tự phân tích footage và dùng lại kết quả đã lưu…");
+        try {
+          const analyzed=await api!.analyze(p,!!p.beats.length);
+          if(p.beats.length)keep(analyzed);
+          else p=analyzed;
+        }
+        catch(error) { setTab(0); throw error; }
+      }
+      if(!p.beats.length){
+        setNotice("Đang xây phân cảnh và điền footage…");
         keep(await api!.applyPlan(p));
-      }
-      const missingScenes = (candidate: Project) => candidate.beats.flatMap((beat,i) => {
-        const asset = candidate.assets.find(item=>item.id===beat.assetId && !item.error);
-        if (asset?.placeholder && (beat.usePlaceholder ?? candidate.useFootagePlaceholders)) return [];
-        return !asset || beat.missingFootage ? [i+1] : [];
-      });
-      if (missingScenes(p).length) {
+      } else if (p.beats.some(beat=>beat.missingFootage || beat.placeholderFor ||
+        !p.assets.some(asset=>asset.id===beat.assetId && !asset.error && !asset.placeholder))) {
         keep((await api!.fillMissingScenes(p)).project);
-        if (missingScenes(p).length && status?.openaiConfigured && p.assets.some(a=>!a.error&&!a.placeholder)) {
-          setNotice("Đang phân tích footage còn thiếu dữ liệu…");
-          keep(await api!.analyze(p));
-          keep((await api!.fillMissingScenes(p)).project);
-        }
-        const missing = missingScenes(p);
-        if (missing.length) {
-          setFootageRequest({projectId:p.id,toCapCut,missing});
-          setTab(2);
-          return;
-        }
       }
-      setFootageRequest(undefined);
+      const placeholders = p.beats.flatMap((beat,index)=>beat.placeholderFor ? [index+1] : []);
+      const footageNote = placeholders.length ? " Dùng placeholder cho cảnh "+placeholders.join(", ")+". " : " ";
+      setTab(3);
       if (!p.voicePath || p.voiceSignature !== voiceSignature(p)) {
-        setNotice("Đang tạo voice và căn phân cảnh…");
+        setNotice("Đang tạo voice và căn phân cảnh…"+footageNote);
         keep(await api!.voice(p));
       }
       const translated = p.englishSubtitles?.voicePath === p.voicePath ? p.englishSubtitles?.groups : undefined;
       const pending = narrationGroups(p.beats).flatMap((group,index) =>
         group.voice.trim() && !translated?.some(entry=>entry.index===index && entry.voice===group.voice.trim()) ? [group.i] : []);
-      if (pending.length && status?.openaiConfigured) {
-        setNotice("Đang tạo Engsub theo mốc giọng đọc…");
+      if (pending.length) {
+        setNotice("Đang tạo Engsub theo mốc giọng đọc…"+footageNote);
         keep(await api!.translateCaptions(p,pending));
       }
       if (toCapCut) {
         const folder = await api!.exportCapCut(p);
         setCapcutPath(folder);
-        setNotice(`Đã xuất draft CapCut vào ${folder}.`);
+        setNotice(`Đã xuất draft CapCut vào ${folder}.${footageNote}`.trim());
         setTab(3);
         return;
       }
-      keep(await api!.render(p));
-      await save(p);
+      keep(await api!.render(p,true));
+      setNotice(((p.outputNotice || "Đã xuất MP4 vào thư mục Downloads.")+footageNote).trim());
       setTab(3);
     });
   }
   const validAssets = project.assets.filter((a) => !a.error && !a.placeholder);
-  const availableIds = new Set(validAssets.map(a => a.id));
-  const [analyzingId,setAnalyzingId]=useState<string>();
-  const [counts,setCounts]=useState<ReturnType<typeof import("../shared/analyzer").analysisCounts>>();
-  const hasPlan=!!project.scenePlan?.length;
-  const tourGuide=usesTour(project);
   const revising=wantsFootage(project.briefDraft||"")||!!project.planChat?.footageMode;
-  useEffect(()=>{
-    let current=true;
-    setCounts(undefined);
-    if(tab===0&&view==="editor"&&api?.analysisCounts&&validAssets.length){
-      api.analysisCounts(project).then(value=>{if(current)setCounts(value);}).catch(()=>{});
-    }
-    return ()=>{current=false;};
-  },[tab,view,project.id,project.assets,project.sceneGuide,hasPlan,tourGuide,library,analyzingId]);
-  const analyzingHere=analyzingId===project.id;
-  const analyzeButton=validAssets.length>0 && (analyzingHere
-    ? <button type="button" className="stop-task" disabled={stopping} onClick={stopTask}><Square size={13}/>{stopping?"Đang dừng…":"Dừng phân tích"}</button>
-    : <button type="button" className="primary analyze-project" disabled={busy||backendBusy}
-        onClick={()=>void run(async()=>{
-          setAnalyzingId(project.id);
-          try {
-            const result=await api!.analyzerRun(project,optionsSchema.parse({}));
-            setNotice(result.summary||"Đã cập nhật footage.");
-          } finally { setAnalyzingId(undefined); }
-        })}><Sparkles size={16}/>Phân tích footage</button>);
 
-  function goToFootage(){
-    setError("");
-    setTab(1);
-    window.scrollTo({top:0,behavior:"smooth"});
-  }
   function backToChat(){
     setTab(0);
     requestAnimationFrame(()=>{
       const input=document.querySelector<HTMLTextAreaElement>(".brief-request");
       input?.focus({preventScroll:true});
       input?.scrollIntoView({block:"center"});
-    });
-  }
-  const [extraFile, setExtraFile] = useState("");
-  async function fillFromCache(analyzeSelected = false,beatId?:string,recut=false) {
-    await run(async () => {
-      if (!api) return;
-      if (analyzeSelected) {
-        if (!validAssets.some(a => a.id === extraFile)) throw new Error("Hãy chọn một file để phân tích thêm.");
-        await api.analyzeSceneFile(project, extraFile);
-      }
-      const result = await api.fillMissingScenes(project,beatId,recut);
-      setProject(result.project);
-      setProjects(prev => [result.project,...prev.filter(p => p.id !== result.project.id)]);
-      if(recut){
-        setNotice(result.filled?"Đã thêm "+(result.project.beats.length-project.beats.length)+" đoạn hình cho "+result.filled+" câu. Lời đọc và phụ đề được giữ nguyên.":"Không có thêm đoạn phù hợp cho các câu đang dùng một góc quay.");
-        return;
-      }
-      if(beatId){
-        const count=result.project.beats.length-project.beats.length+1;
-        setNotice(result.filled?"Đã điền cảnh từ "+count+" đoạn đã lưu.":"Chưa đủ đoạn phù hợp trong nguồn được phép dùng. Hãy kiểm tra mô tả và quy tắc dùng lại.");
-        return;
-      }
-      setNotice((result.unavailable?"Bỏ qua "+result.unavailable+" file không truy cập được. ":"")+(result.excluded?"Đã bỏ qua "+result.excluded+" đoạn do quy tắc dùng lại. ":"")+`Đã điền ${result.filled} cảnh từ dữ liệu đã lưu. ${result.missing.length ? "Còn thiếu cảnh " + result.missing.join(", ") + "." : "Đã đủ footage."}`);
     });
   }
   async function applySources(next:Project,affected:number){
@@ -587,11 +518,9 @@ function App() {
       }
       await save(next);
       setProject(next);
-      setExtraFile("");
       setNotice(message);
     }finally{setBusy(false);}
   }
-  const missingCount = project.beats.filter(b => b.missingFootage || b.placeholderFor || !availableIds.has(b.assetId)).length;
   const hasVoice =
     project.voicePath && project.voiceSignature === voiceSignature(project);
   return (
@@ -625,7 +554,6 @@ function App() {
           </button>
           <button disabled={busy} className={view==="stock"?"active":""} onClick={()=>setView("stock")}><FolderOpen size={18}/>Kho footage</button>
           <button disabled={busy} className={view==="library"?"active":""} onClick={()=>setView("library")}><Film size={18}/>Thư viện mã cảnh</button>
-          <button disabled={busy} className={view==="audio"?"active":""} onClick={()=>setView("audio")}><AudioLines size={18}/>Thư viện âm thanh</button>
         </nav>
         <div className="sidebar-projects">
           <div className="workspace-label">
@@ -682,7 +610,7 @@ function App() {
             <span>
               {view === "projects"
                 ? "Dự án của tôi"
-                : view === "audio" ? "Thư viện âm thanh" : view === "stock" ? "Kho footage" : view === "library" ? "Thư viện mã cảnh" : "Video mới"}
+                : view === "stock" ? "Kho footage" : view === "library" ? "Thư viện mã cảnh" : "Video mới"}
             </span>
           </div>
           <div className="header-right">
@@ -700,7 +628,7 @@ function App() {
         </header>
         <main>
           <AppUpdates startup/>
-          {view==="audio" ? <AudioLibrary p={project} update={update} back={()=>setView("editor")}/> : view==="stock" ? <StockView project={project} add={assets=>{
+          {view==="stock" ? <StockView project={project} add={assets=>{
             update(addSources(project,assets));
             setView("editor");setTab(0);setNotice("Đã thêm "+assets.length+" file từ kho. Chưa gọi AI.");
           }}/> : view === "library" ? <SceneLibrary key={JSON.stringify(catalog)} catalog={catalog} assets={[...project.assets,...projects.flatMap(p=>p.assets)]} save={async (rows,groups)=>{if (!api) throw new Error("Cần mở ứng dụng desktop."); setCatalog({rows:await api.saveSceneLibrary(rows,groups),groups});}}/> : view === "projects" ? (
@@ -845,126 +773,21 @@ function App() {
                     {tab === 0 && (
                       <>
                         <section className="card">
-                          <PlanChatPanel run={run} counts={counts} analyzeButton={analyzeButton} library={library} key={project.id} project={project} projects={projects} change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss} apply={useProposal}/>
-                          <details className="manual-plan"><summary>Nhập hoặc chỉnh bảng phân đoạn thủ công ({project.scenePlan?.length||0})</summary>
-                          <ScenePlan rows={project.scenePlan || []} library={library} change={scenePlan => {
-                            const timed = scenePlan.length && scenePlan.every(row => row.seconds > 0);
-                            const total = scenePlan.reduce((sum,row) => sum + Math.round(row.seconds * 1000), project.outroDurationMs || 0) / 1000;
-                            update(timed && total >= 5 && total <= 600 ? {scenePlan, duration:total} : {scenePlan});
-                          }}/></details>
+                          <PlanChatPanel key={project.id} project={project} projects={projects}
+                            change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss} apply={useProposal}/>
+                            <div className="missing-footage-actions">
+                              <button type="button" className="secondary" onClick={()=>run(async()=>{
+                                const assets=await api!.importFootage();
+                                if(assets.length)update({...addSources(project,assets),projectSourcesOnly:true,allowStockFallback:false});
+                              })}><FolderOpen size={16}/>Thêm thư mục footage</button>
+                              {!project.planChat?.proposal && <button type="button" className="primary" disabled={busy || backendBusy} onClick={()=>generate()}>
+                                <Sparkles size={16}/>{project.beats.length?"Tiếp tục dựng":"Bắt đầu dựng"}
+                              </button>}
+                            </div>
                           {project.sceneGuide && !project.scenePlan?.length && <>                          <label>Phân cảnh cần tìm (mỗi dòng một loại)
                             <textarea rows={4} maxLength={4000} disabled={busy} value={project.sceneGuide || ""} onChange={e => update({sceneGuide: e.target.value})} placeholder={"Setup sân khấu: kỹ thuật viên lắp đèn, kéo dây hoặc thử mic trước giờ diễn\nDiễn giả trình bày\nVận hành thiết bị: thao tác trên bàn điều khiển"} />
                             <small>Có thể để trống để AI tự phân loại. Sau khi đổi mô tả, chạy Phân tích footage để đối chiếu lại.</small>
                           </label></>}
-                        </section>
-                        <section className="card">
-                          <div className="section-heading">
-                            <div className="section-icon">
-                              <Film size={20} />
-                            </div>
-                            <div>
-                              <h2>Tư liệu riêng (tùy chọn)</h2>
-                              <p>
-                                {projectOnly(project)?"Chỉ dùng tư liệu đã bật bên dưới.":"Bạn có thể dùng kho chung khi chưa chọn file. Khi thêm file, mặc định chỉ tìm trong tư liệu đã chọn."}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            className="upload-zone"
-                            onClick={() =>
-                              run(async () => {
-                                const a = await api!.importFootage();
-                                if(a.length){
-                                  const off=new Set(project.inactiveAssets?.map(a=>a.path.toLowerCase()));
-                                  update(addSources(project,a.filter(asset=>!off.has(asset.path.toLowerCase()))));
-                                }
-                              })
-                            }
-                          >
-                            <span className="upload-icon">
-                              <Upload size={24} />
-                            </span>
-                            <strong>
-                              {validAssets.length
-                                ? "Đã nhập "+validAssets.length+" tài nguyên"+(counts?" · "+counts.complete+" đoạn đã phân tích":"")
-                                : "Chọn thư mục footage"}
-                            </strong>
-                            <span>
-                              Quét cả thư mục con · MP4, MOV, WebM, JPG, PNG
-                            </span>
-                            <span className="upload-cta">
-                              <FolderOpen size={15} />
-                              Duyệt thư mục
-                            </span>
-                          </button>
-                          <div className="missing-footage-actions">
-                            <button className="secondary" disabled={busy} onClick={()=>setView("stock")}><FolderOpen size={16}/>Chọn từ kho footage</button>
-                            {analyzeButton}
-                            {!!validAssets.length && <button type="button" className="secondary" disabled={busy} onClick={goToFootage}>Mở bước Footage</button>}
-                          </div>
-                          {!!validAssets.length && <p className="muted" role="status" style={{marginTop:10}}>
-                            {analyzingHere ? progress?.message || "Đang chuẩn bị phân tích…" : "Dùng lại các đoạn đã lưu. Chỉ gửi đoạn chưa phân tích lên OpenAI khi bạn bấm phân tích."}
-                          </p>}
-                          <ProjectSources key={project.id} project={project} busy={busy||backendBusy} apply={applySources}/>
-                          <div className="brand-heading">
-                            <h3>Logo và outro</h3>
-                            {(brand.logo || brand.outro) && <button type="button" className="secondary"
-                              disabled={(!brand.logo || project.logo===brand.logo) && (!brand.outro || project.outro===brand.outro)}
-                              onClick={()=>update(withBrand(project,brand,true))}>
-                              <RotateCcw size={15}/>Khôi phục mặc định HBG
-                            </button>}
-                          </div>
-                          <div className="asset-pickers">
-                            {(["logo","outro"] as const).map(kind=>{
-                              const file=project[kind];
-                              const logo=kind==="logo";
-                              const label=logo?"Logo":"Outro";
-                              return <section className="brand-asset" key={kind} aria-label={label}>
-                                <div className="brand-row">
-                                  <strong>{label}</strong>
-                                  <button type="button" className="secondary" onClick={()=>run(async()=>{
-                                    const selected=await api!.selectFile(kind);
-                                    if(selected)update(logo?{logo:selected}:{outro:selected,outroDurationMs:await api!.outroInfo(selected)});
-                                  })}>
-                                    {file?<FolderOpen size={15}/>:<Plus size={15}/>}
-                                    {file?"Đổi":"Chọn"} {kind}
-                                  </button>
-                                  {file && <button type="button" className="brand-remove"
-                                    title={"Gỡ "+kind+" khỏi dự án"} aria-label={"Gỡ "+kind+" khỏi dự án"}
-                                    onClick={()=>update(logo?{logo:undefined,brandApplied:true}:{
-                                      duration:project.beats.length?Math.max(5,project.duration-(project.outroDurationMs||0)/1000):project.duration,
-                                      outro:undefined,outroDurationMs:undefined,brandApplied:true
-                                    })}><X size={17}/></button>}
-                                </div>
-                                <small>{file ? basename(file) : logo?"PNG trong suốt · Hiện trên phần nội dung":"Video ghép cuối dự án"}
-                                  {!logo && file && !!project.outroDurationMs && " · "+seconds(project.outroDurationMs)}
-                                </small>
-                                {file && <BrandPreview key={file} logo={logo} file={file} duration={logo?undefined:project.outroDurationMs}/>}
-                              </section>;
-                            })}
-                          </div>
-                        </section>
-                        <section className="card">
-                          <h2 id="ratio-heading">Tỉ lệ khung hình</h2>
-                              <div className="ratios" role="group" aria-labelledby="ratio-heading">
-                                {(["9:16", "1:1", "16:9"] as const).map((r) => (
-                                  <button
-                                    className={
-                                      project.ratio === r ? "selected" : ""
-                                    }
-                                    key={r} aria-pressed={project.ratio===r}
-                                    onClick={() => update({ ratio: r })}
-                                  >
-                                    <span
-                                      style={{
-                                        width: r === "9:16" ? 12 : 20,
-                                        height: r === "16:9" ? 12 : 20,
-                                      }}
-                                    />
-                                    {r}
-                                  </button>
-                                ))}
-                              </div>
                         </section>
                       </>
                     )}
@@ -974,7 +797,7 @@ function App() {
                         {!validAssets.length && <div className="empty-state">
                           <FolderOpen size={38} />
                           <h3>Dự án sẽ tự tìm trong kho footage</h3><p>Chỉ các file khớp cảnh mới được thêm vào dự án. Không cần nhập trước.</p>
-                          <button className="secondary" onClick={() => setTab(2)}>Tiếp tục đến kịch bản</button>
+
                         </div>}
                         {project.assets.some(a => a.error) && <div className="alert error">
                           {project.assets.filter(a => a.error).map(a => <p key={a.id}>{a.name}: {a.error}</p>)}
@@ -1017,72 +840,9 @@ function App() {
                             <Plus size={16} />
                             Thêm cảnh
                           </button>
-                          {!project.beats.length && <button className="secondary" disabled={busy} onClick={() => step("applyPlan")}>
-                            {project.scenePlan?.length ? "Tạo cảnh từ bảng phân đoạn" : "Tạo cảnh từ lời đã nhập"}
-                          </button>}
                         </div>
-                        {project.beats.length > 0 && <div className="export-actions">
-                          <button type="button" className="secondary" disabled={busy || !missingCount}
-                            onClick={() => fillFromCache()}>Tìm và điền từ footage đã lưu ({missingCount})</button>
-                          <button type="button" className="secondary" disabled={busy||backendBusy}
-                            title="Thêm góc quay cho câu đang dùng một đoạn hình. Chỉ dùng footage đã phân tích, giữ nguyên lời đọc và phụ đề."
-                            onClick={()=>fillFromCache(false,undefined,true)}>Chia cảnh theo lời thoại</button>
-                          <button type="button" className="secondary" disabled={busy} onClick={()=>{
-                            const suggestion="Sửa kịch bản theo footage đã phân tích trong dự án. Giữ chủ đề, ưu tiên giữ cảnh phù hợp, đổi hoặc gộp cảnh thiếu. Có thể rút ngắn video nếu cần. Nêu những gì đã thay đổi.";
-                            setProject(prev=>({...prev,briefDraft:prev.briefDraft?.startsWith(suggestion)?prev.briefDraft:[suggestion,prev.briefDraft?.trim()].filter(Boolean).join("\n")}));
-                            backToChat();
-                          }}>Sửa kịch bản theo footage</button>
-                          {!!missingCount && !!validAssets.length && <details>
-                            <summary>Phân tích thêm footage</summary>
-                            <label>Chọn một file để phân tích bằng OpenAI
-                              <select value={extraFile} onChange={e => setExtraFile(e.target.value)}>
-                                <option value="">Chọn file…</option>
-                                {validAssets.map(a => <option key={a.id} value={a.id} title={a.path}>{a.name}</option>)}
-                              </select>
-                            </label>
-                            <button type="button" className="secondary" disabled={busy || !validAssets.some(a => a.id === extraFile)}
-                              onClick={() => fillFromCache(true)}>Phân tích phần chưa lưu (dùng API)</button>
-                          </details>}
-                        </div>}
-                        <label className="script-switch-row">
-                          <span>Không lặp cảnh (thiếu cảnh sẽ yêu cầu bổ sung footage)</span>
-                          <span className="script-switch"><input type="checkbox" role="switch" checked={project.avoidRepeatedShots !== false} disabled={busy} onChange={e => update({ avoidRepeatedShots: e.target.checked })} /><span className="script-switch-track" aria-hidden="true" /></span>
-                        </label>
-                        <label className="script-switch-row">
-                          <span>Yêu cầu footage phù hợp với kịch bản; báo bổ sung nếu thiếu</span>
-                          <span className="script-switch"><input type="checkbox" role="switch" checked={project.requireMatchingFootage ?? !project.allowIllustrativeFootage} disabled={busy} onChange={e => update({ requireMatchingFootage: e.target.checked, allowIllustrativeFootage: !e.target.checked })} /><span className="script-switch-track" aria-hidden="true" /></span>
-                        </label>
-                        <p className="muted">Bật: bổ sung footage hoặc mở Footage để phân tích lại shot. Tắt: dùng footage hiện có làm minh họa, ghi chú những chỗ chưa khớp và giữ nguyên lời nhập.</p>
-                        <label className="script-switch-row">
-                          <span>Dùng ảnh placeholder cho cảnh thiếu footage (thay sau trong CapCut)</span>
-                          <span className="script-switch"><input type="checkbox" role="switch" checked={!!project.useFootagePlaceholders} disabled={busy} onChange={e => {
-                            const enabled = e.target.checked;
-                            void run(async () => {
-                              if (!api?.preparePlaceholders) throw new Error("Hãy đóng và mở lại ứng dụng để nạp tùy chọn placeholder.");
-                              const next = await api.preparePlaceholders({ ...project, useFootagePlaceholders: enabled,
-                                beats:enabled?project.beats.map(b=>b.usePlaceholder===false?{...b,usePlaceholder:undefined}:b):project.beats });
-                              setProject(next);
-                              setNotice(next.outputNotice || (enabled ? "Đã bật placeholder cho các cảnh thiếu footage." : "Đã tắt placeholder; các cảnh thiếu hình đang chờ bổ sung."));
-                            });
-                          }} /><span className="script-switch-track" aria-hidden="true" /></span>
-                        </label>
-                        <p className="muted">Giữ nguyên lời đọc và thời lượng. Ảnh placeholder sẽ nằm trên track hình trong CapCut để bạn thay bằng footage thật.</p>
-                        <label className="script-switch-row">
-                          <span>Nền mờ · Video chính 137%</span>
-                          <span className="script-switch"><input type="checkbox" role="switch" checked={project.backgroundFill === "blur"} disabled={busy} onChange={e => update({ backgroundFill: e.target.checked ? "blur" : "crop" })} /><span className="script-switch-track" aria-hidden="true" /></span>
-                        </label>
-                        <p className="muted">Video chính được phóng to và căn giữa trên nền mờ. Tắt để cắt hình phủ đầy khung.</p>
-                        {!!spoken.length && <div className="caption-tools">
-                          <button type="button" className="secondary" disabled={busy || !hasVoice}
-                            onClick={()=>translate(untranslated.length?untranslated:spoken.map(({i})=>i))}>
-                            <Languages size={16}/>{translating===-1?"Đang dịch…":untranslated.length?"Dịch phụ đề còn thiếu ("+untranslated.length+")":"Dịch lại toàn bộ phụ đề"}
-                          </button>
-                          <small>{hasVoice ? "Mỗi dòng phụ đề đã dịch bám theo một cụm lời Việt. Giữ số dòng khi chỉnh bản dịch để giữ các mốc." : "Tạo voice từ lời Việt trước. App sẽ dùng timestamp ElevenLabs để chia và dịch từng cụm qua OpenAI."}</small>
-                        </div>}
-                        {error.includes("NEEDS_INPUT") && <div className="export-actions">
-                          <button className="secondary" onClick={() => setTab(0)}>Bổ sung footage</button>
-                          <button className="secondary" onClick={() => setTab(1)}>Xem / phân tích lại footage</button>
-                          <button className="secondary" disabled={busy} onClick={() => update({ requireMatchingFootage: false, allowIllustrativeFootage: true })}>Dùng footage hiện có (rồi bấm chia cảnh)</button>
+                        {project.beats.some(b=>b.placeholderFor || b.missingFootage || !b.assetId) && <div className="info-note">
+                          Cảnh thiếu footage: {project.beats.flatMap((b,i)=>b.placeholderFor || b.missingFootage || !b.assetId ? [i+1] : []).join(", ")}. App tự dùng ảnh giữ chỗ cho những cảnh này.
                         </div>}
                         {!project.beats.length && !project.scenePlan?.length && <label>Lời đọc có sẵn
                           <textarea rows={8} maxLength={20000} disabled={busy} value={project.scriptInput || ""}
@@ -1133,14 +893,6 @@ function App() {
                                       placeholder="Ví dụ: Cận cảnh kỹ thuật viên kiểm tra thiết bị, sau đó trung cảnh cả đội phối hợp tại sân khấu." />
                                     <small className="field-hint">Ghi chú chọn hình; không đưa vào voice hoặc phụ đề. Có thể chỉnh theo footage bạn muốn tìm.</small>
                                   </label>
-                                {(b.missingFootage || b.placeholderFor) && <button type="button" className="primary" disabled={busy || backendBusy} onClick={()=>fillFromCache(false,b.id)}>Tìm và ghép cho cảnh này</button>}
-                                <MissingSceneAnalysis api={api} project={project} beat={b} run={run} onAssign={(asset, startMs) => {
-                                  update({beats:project.beats.map(x => x.id === b.id ? {
-                                    ...x, assetId:asset.id, sourceInMs:startMs, missingFootage:undefined,
-                                    placeholderFor:undefined, placeholderSource:undefined, usePlaceholder:undefined,
-                                  } : x)});
-                                  setNotice(`Đã gán ${asset.name} cho cảnh ${i + 1}.`);
-                                }} />
                                     <div className="timing-fields">
                                       <label>
                                         Điểm bắt đầu nguồn (s)
@@ -1228,76 +980,20 @@ function App() {
 
                               </div>}
 
-                              {speech[i].i===i ? <>
-                                <label id={"narration-"+i}>
-                                  Lời ElevenLabs{speech[i].last>i?" · Cảnh "+(i+1)+"–"+(speech[i].last+1):""}
-                                  <textarea rows={3} value={speech[i].voice}
-                                    onChange={e=>update({beats:editNarration(project.beats,speech[i],"voice",e.target.value)})}/>
-                                </label>
-                                <div className="caption-field">
-                                  <div className="caption-tools">
-                                    <label htmlFor={"caption-"+i}>Phụ đề tiếng Anh</label>
-                                    <button type="button" className="secondary" disabled={busy || !hasVoice || !speech[i].voice.trim()}
-                                      title="Dịch từng cụm theo dấu câu và mốc voice" onClick={()=>translate([i],i)}>
-                                      <Languages size={15}/>{translating===i?"Đang dịch…":speech[i].caption.trim()?"Dịch lại phân đoạn":"Dịch sang tiếng Anh"}
-                                    </button>
-                                  </div>
-                                  <textarea id={"caption-"+i} rows={3} value={speech[i].caption}
-                                    placeholder="Nhập phụ đề hoặc dịch từ toàn bộ lời đọc phía trên…"
-                                    onChange={e=>update({beats:editNarration(project.beats,speech[i],"caption",e.target.value)})}/>
-                                </div>
-                              </> : <div className="info-note">
-                                <span>Dùng chung lời đọc và phụ đề với cảnh {speech[i].i+1}.</span>
-                                <button className="secondary" type="button" onClick={()=>document.getElementById("narration-"+speech[i].i)?.querySelector("textarea")?.focus()}>Xem lời đọc</button>
-                              </div>}
-                              <label className="script-switch-row">
-                                <span>Dùng placeholder cho phân cảnh này</span>
-                                <span className="script-switch"><input type="checkbox" role="switch"
-                                  checked={!!project.assets.find(a => a.id === b.assetId)?.placeholder} disabled={busy}
-                                  onChange={e => {
-                                    const enabled = e.target.checked;
-                                    void run(async () => {
-                                      if (!api?.preparePlaceholders) throw new Error("Hãy đóng và mở lại ứng dụng để nạp tùy chọn placeholder.");
-                                      const next = await api.preparePlaceholders({ ...project, beats: project.beats.map(x => x.id === b.id ? {
-                                        ...x, usePlaceholder: enabled,
-                                        sceneDescription: sceneDescription(x, project.assets.find(a => a.id === x.assetId)),
-                                      } : x) });
-                                      setProject(next);
-                                      setNotice(enabled ? `Cảnh ${i + 1} đã dùng placeholder để thay footage trong CapCut.` : `Đã tắt placeholder cho cảnh ${i + 1}.`);
-                                    });
-                                  }} /><span className="script-switch-track" aria-hidden="true" /></span>
+                              <label>
+                                {speech[i].i === i ? "Lời đọc tiếng Việt" : `Lời đọc chung với cảnh ${speech[i].i+1}`}
+                                <textarea rows={3} value={speech[i].voice}
+                                  onChange={e=>update({beats:editNarration(project.beats,speech[i],"voice",e.target.value)})}/>
                               </label>
+                              {hasVoice && speech[i].caption && <label>
+                                Phụ đề tiếng Anh
+                                <textarea rows={3} value={speech[i].caption}
+                                  onChange={e=>update({beats:editNarration(project.beats,speech[i],"caption",e.target.value)})}/>
+                              </label>}
                             </div>
                                 </div>
                               </div>
                           ))
-                        )}
-                        {project.beats.length > 0 && (
-                          <button
-                            className="primary"
-                            onClick={() => step("voice")}
-                            disabled={project.beats.some(b => !b.assetId || b.missingFootage)}
-                          >
-                            <AudioLines size={17} />
-                            Tạo voice ElevenLabs
-                          </button>
-                        )}
-                        {!hasVoice && !!project.beats.length && <p className="muted">Giữ tốc độ gốc 1×. Căn các cảnh và phụ đề theo bản thu, sau đó ghép outro. Tạo bản thu mới có thể phát sinh phí ElevenLabs.</p>}
-                        {hasVoice && (
-                          <div
-                            className="info-note"
-                            style={{ flexDirection: "column" }}
-                          >
-                            <strong>
-                              Nghe lại voice ·{" "}
-                              {seconds(project.voiceDurationMs || 0)}
-                            </strong>
-                            <audio
-                              controls
-                              src={media(project.voicePath)}
-                              style={{ width: "100%" }}
-                            />
-                          </div>
                         )}
                         {project.flags.map((f, i) => (
                           <div key={i} className="info-note">
@@ -1315,7 +1011,7 @@ function App() {
                           <div>
                             <h2>Sẵn sàng chia sẻ câu chuyện</h2>
                             <p>
-                              Xuất bản dựng hoặc bàn giao kế hoạch cho editor.
+                              Tạo voice, đồng bộ phụ đề Anh và xuất bản dựng tự động.
                             </p>
                           </div>
                         </div>
@@ -1323,50 +1019,15 @@ function App() {
                           <strong>Nghe lại voice · {seconds(project.voiceDurationMs || 0)} · Tổng video {seconds(Math.round(project.duration*1000))}</strong>
                           <audio controls preload="metadata" aria-label="Nghe lại giọng đọc trước khi xuất" src={media(project.voicePath)} style={{width:"100%"}} />
                         </div>}
+                        {project.beats.some(b=>b.placeholderFor) && <div className="info-note">
+                          Cảnh thiếu footage đang dùng ảnh giữ chỗ: {project.beats.flatMap((b,i)=>b.placeholderFor?[i+1]:[]).join(", ")}.
+                        </div>}
+                        {!!error && !!project.beats.length && <button type="button" className="secondary" disabled={busy || backendBusy} onClick={()=>generate()}>
+                          Thử lại dựng và xuất
+                        </button>}
                         <PublishPanel p={project} edit={patch=>setProject(prev=>({...prev,...patch}))}/>
-                        <div className="info-note transition-options">
-                          <label style={{display:"flex",alignItems:"center",gap:14}}><strong>Chuyển hình</strong>
-                            <select style={{maxWidth:240}} disabled={busy} value={project.transition??"auto"} onChange={e=>update({transition:e.target.value as Project["transition"]})}>
-                              <option value="auto">Tự động</option><option value="fade">Fade · Qua màu đen</option><option value="dissolve">Cross Dissolve · Hòa hình</option><option value="zoom">Zoom · Phóng nhẹ</option><option value="cut">Cắt thẳng</option>
-                            </select>
-                          </label>
-                          <label className="script-switch-row"><span>Beat Sync · Căn chuyển hình theo nhịp nhạc</span>
-                            <span className="script-switch"><input type="checkbox" role="switch" disabled={busy||!hasSound(project)||!musicFor(project).bpm||project.transition==="cut"} checked={hasSound(project)&&!!musicFor(project).bpm&&project.transition!=="cut"&&project.beatSync!==false} onChange={e=>update({beatSync:e.target.checked})}/><span className="script-switch-track" aria-hidden="true"/></span>
-                          </label>
-                          <span>{bridges(project).length} đoạn chuyển hình · 0,6 giây mỗi đoạn. Giữ nguyên lời đọc và phụ đề.</span>
-                          <button className="secondary" style={{justifySelf:"start"}} disabled={busy} onClick={()=>setView("audio")}><AudioLines size={16}/>Chọn nhạc và SFX</button>
-                        </div>
-                        <SoundPanel key={project.id+project.updatedAt+project.voicePath+project.soundEnabled} p={project} busy={busy} toggle={soundEnabled=>update({soundEnabled})}/>
-                        <div className="export-spec">
-                          <Film size={30} />
-                          <div>
-                            <h3>MP4 · H.264 / AAC stereo</h3>
-                            <p>
-                              {project.ratio === "9:16"
-                                ? "1080 × 1920"
-                                : project.ratio === "1:1"
-                                  ? "1080 × 1080"
-                                  : "1920 × 1080"}{" "}
-                              · 30 fps · BT.709
-                            </p>
-                          </div>
-                          <span className="tag">{project.ratio}</span>
-                        </div>
-                        <div className="info-note">
-                          Bản dựng hỗ trợ chuyển hình, crop giữa khung, voice,
-                          logo và phụ đề.
-                          Chưa có collage, chỉnh crop hoặc ghép intro tự
-                          động. Outro được ghép cuối, giữ âm thanh gốc và tính
-                          trong tổng thời lượng.
-                        </div>
                         <div className="export-actions">
-                          <button
-                            className="primary"
-                            onClick={() => step("render")}
-                          >
-                            <Download size={17} />
-                            Xuất MP4
-                          </button>
+
                           <button
                             className="secondary"
                             onClick={() =>
@@ -1467,22 +1128,6 @@ function App() {
                   </div>
                 </div>
                 {tab === tabs.length - 1 && !hasVoice && !!project.beats.length && <p className="muted">Video sẽ theo thời lượng giọng đọc gốc và outro. Tạo bản thu mới có thể phát sinh phí ElevenLabs.</p>}
-                <div className="editor-bottom-actions">
-                  <button className="secondary" disabled={busy || backendBusy} onClick={() => generate(true)}>Dựng và xuất draft CapCut</button>
-                  <button
-                    className="generate-button"
-                    disabled={busy || backendBusy}
-                    onClick={() => generate(false)}
-                  >
-                    {busy ? (
-                      <LoaderCircle size={19} className="spin" />
-                    ) : (
-                      <Sparkles size={19} />
-                    )}
-                    Dựng và xuất MP4
-                    <ArrowRight size={18} />
-                  </button>
-                </div>
               </div>
             </>
           )}
@@ -1492,30 +1137,6 @@ function App() {
           </footer>
         </main>
       </div>
-      {footageRequest?.projectId === project.id && <div className="modal-backdrop">
-        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="one-touch-footage-title">
-          <h2 id="one-touch-footage-title">Bổ sung footage để tiếp tục</h2>
-          <p>Sau khi nhập, app sẽ tìm đoạn phù hợp và tiếp tục dựng.</p>
-          <ul>
-            {footageRequest.missing.map(number=>{
-              const beat=project.beats[number-1];
-              const description=beat?.missingFootage?.suggestedFootage || beat?.sceneDescription || beat?.voice;
-              return <li key={number}><strong>Cảnh {number}</strong>{description ? ` · ${description}` : ""}{beat ? ` · ${seconds(beat.durationMs)}` : ""}</li>;
-            })}
-          </ul>
-          <label>Link HTTPS tải trực tiếp video hoặc ảnh
-            <input value={footageLink} onChange={event=>setFootageLink(event.target.value)} disabled={busy} placeholder="https://…" />
-          </label>
-          <div className="missing-footage-actions">
-            <button className="primary" disabled={busy || !footageLink.trim()} onClick={()=>generate(footageRequest.toCapCut,"link")}>Nhập link và tiếp tục</button>
-            <button className="secondary" disabled={busy} onClick={()=>generate(footageRequest.toCapCut,"file")}>Chọn file</button>
-            <button className="secondary" disabled={busy} onClick={()=>generate(footageRequest.toCapCut,"folder")}>Chọn thư mục</button>
-            <button className="secondary" disabled={busy} onClick={()=>setFootageRequest(undefined)}>Về kịch bản</button>
-          </div>
-          {busy && <p role="status">{progress?.message || notice || "Đang xử lý footage…"}</p>}
-          {error && <p role="alert" className="alert error">{error}</p>}
-        </section>
-      </div>}
       {settingsOpen && (
         <SettingsModal
           status={status}
@@ -1525,7 +1146,80 @@ function App() {
             setNotice("Đã lưu cấu hình.");
           }}
           busy={busy}
-        />
+        >
+          <details className="project-settings-section project-appearance">
+            <summary>Logo, outro và tỉ lệ khung hình</summary>
+        <div className="brand-heading">
+          <h3>Logo và outro</h3>
+          {(brand.logo || brand.outro) && <button type="button" className="secondary"
+            disabled={(!brand.logo || project.logo===brand.logo) && (!brand.outro || project.outro===brand.outro)}
+            onClick={()=>update(withBrand(project,brand,true))}>
+            <RotateCcw size={15}/>Khôi phục mặc định HBG
+          </button>}
+        </div>
+        <div className="asset-pickers">
+          {(["logo","outro"] as const).map(kind=>{
+            const file=project[kind];
+            const logo=kind==="logo";
+            const label=logo?"Logo":"Outro";
+            return <section className="brand-asset" key={kind} aria-label={label}>
+              <div className="brand-row">
+                <strong>{label}</strong>
+                <button type="button" className="secondary" onClick={()=>run(async()=>{
+                  const selected=await api!.selectFile(kind);
+                  if(selected)update(logo?{logo:selected}:{outro:selected,outroDurationMs:await api!.outroInfo(selected)});
+                })}>
+                  {file?<FolderOpen size={15}/>:<Plus size={15}/>}
+                  {file?"Đổi":"Chọn"} {kind}
+                </button>
+                {file && <button type="button" className="brand-remove"
+                  title={"Gỡ "+kind+" khỏi dự án"} aria-label={"Gỡ "+kind+" khỏi dự án"}
+                  onClick={()=>update(logo?{logo:undefined,brandApplied:true}:{
+                    duration:project.beats.length?Math.max(5,project.duration-(project.outroDurationMs||0)/1000):project.duration,
+                    outro:undefined,outroDurationMs:undefined,brandApplied:true
+                  })}><X size={17}/></button>}
+              </div>
+              <small>{file ? basename(file) : logo?"PNG trong suốt · Hiện trên phần nội dung":"Video ghép cuối dự án"}
+                {!logo && file && !!project.outroDurationMs && " · "+seconds(project.outroDurationMs)}
+              </small>
+              {file && <BrandPreview key={file} logo={logo} file={file} duration={logo?undefined:project.outroDurationMs}/>}
+            </section>;
+          })}
+        </div>
+
+        <h2 id="ratio-heading">Tỉ lệ khung hình</h2>
+            <div className="ratios" role="group" aria-labelledby="ratio-heading">
+              {(["9:16", "1:1", "16:9"] as const).map((r) => (
+                <button
+                  type="button"
+                  className={
+                    project.ratio === r ? "selected" : ""
+                  }
+                  key={r} aria-pressed={project.ratio===r}
+                  onClick={() => update({ ratio: r })}
+                >
+                  <span
+                    style={{
+                      width: r === "9:16" ? 12 : 20,
+                      height: r === "16:9" ? 12 : 20,
+                    }}
+                  />
+                  {r}
+                </button>
+              ))}
+            </div>
+          </details>
+          <details className="project-settings-section">
+            <summary>Cách xuất video · {project.exportMode==="mp4"?"MP4":"CapCut"}</summary>
+            <label>Định dạng đầu ra
+              <select value={project.exportMode || "capcut"} onChange={e=>update({exportMode:e.target.value==="mp4"?"mp4":"capcut"})}>
+                <option value="capcut">Draft CapCut mới</option>
+                <option value="mp4">Video MP4</option>
+              </select>
+            </label>
+            {project.exportMode==="mp4" ? <p className="muted">MP4 được lưu vào thư mục Downloads.</p> : <CapCutDestination/>}
+          </details>
+        </SettingsModal>
       )}
     </div>
   );
@@ -1581,11 +1275,13 @@ function CapCutDestination() {
 }
 
 function SettingsModal({
+  children,
   status,
   close,
   saved,
   busy,
 }: {
+  children?: React.ReactNode;
   status?: SettingsStatus;
   close: () => void;
   saved: (s: SettingsStatus) => void;
@@ -1608,6 +1304,9 @@ function SettingsModal({
   const [syncing,setSyncing]=useState(false);
   const cloudSample=JSON.stringify({model:form.model,geminiModel:form.geminiModel,voiceId:form.voiceId,voiceModel:form.voiceModel,reuse:form.reuse},null,2);
   const [configNotice, setConfigNotice] = useState("");
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  useEffect(()=>{void api?.googleBrief("status").then(setDriveConnected).catch(()=>{});},[]);
   const [includeKeys, setIncludeKeys] = useState(false);
   const [storedKey, setStoredKey] = useState("");
   const [keyEdited, setKeyEdited] = useState(false);
@@ -1673,6 +1372,7 @@ function SettingsModal({
             <X size={20} />
           </button>
         </div>
+        <fieldset disabled={busy || saving}>{children}</fieldset>
         <p className="muted">
           Các ô OpenAI và ElevenLabs hiển thị khóa đang lưu trên máy này.
         </p>
@@ -1695,7 +1395,18 @@ function SettingsModal({
           <fieldset disabled={busy || saving}>
             <AppUpdates/>
             <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
-            <CapCutDestination/>
+            <div className="export-actions">
+              <button type="button" className="secondary" disabled={driveConnecting} onClick={async()=>{
+                if(!api)return;
+                setDriveConnecting(true);
+                try {
+                  const connected=await api.googleBrief(driveConnected?"disconnect":"connect");
+                  setDriveConnected(connected);
+                  setConfigNotice(connected?"Đã kết nối Google Drive.":"Đã ngắt kết nối Google Drive.");
+                } catch(error) { setConfigNotice((error as Error).message); }
+                finally { setDriveConnecting(false); }
+              }}>{driveConnecting?"Đang kết nối…":driveConnected?"Ngắt kết nối Google Drive":"Kết nối Google Drive"}</button>
+            </div>
             <div className="config-transfer">
               <strong>Sao lưu / khôi phục config</strong>
               <p className="muted">Quy tắc dùng lại footage, model AI, Voice ID và voice model. Xuất theo các giá trị trong biểu mẫu; nhập sẽ áp dụng và lưu ngay.</p>

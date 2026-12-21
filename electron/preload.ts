@@ -1,8 +1,9 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { StudioApi } from "../shared/types";
 const api: StudioApi = {
   updateApp:(action,version)=>ipcRenderer.invoke("app:update",action,version),
   readBrief:link=>ipcRenderer.invoke("brief:read",link),
+  droppedSourcePath: file=>webUtils.getPathForFile(file),
   googleBrief:action=>ipcRenderer.invoke("brief:google",action),
   editStockLabels: (files,add,remove) => ipcRenderer.invoke("assets:labels",files,add,remove),
   setStockRemoved: (files,removed) => ipcRenderer.invoke("assets:stock-removed",files,removed),
@@ -42,13 +43,13 @@ const api: StudioApi = {
   exportSettings: (s, includeKeys) => ipcRenderer.invoke("settings:export", s, includeKeys),
   syncSettings:link=>ipcRenderer.invoke("settings:sync",link),
   importSettings: () => ipcRenderer.invoke("settings:import"),
-  analyze: (p) => ipcRenderer.invoke("job:analyze", p),
+  analyze: (p, persist) => ipcRenderer.invoke("job:analyze", p, persist),
   discussPlan: (p,message,reference)=>ipcRenderer.invoke("plan:discuss",p,message,reference),
   applyPlan: (p) => ipcRenderer.invoke("job:apply-plan", p),
   translateCaptions: (p,indices) => ipcRenderer.invoke("job:captions", p,indices),
   preparePlaceholders: p => ipcRenderer.invoke("job:placeholders", p),
   voice: (p) => ipcRenderer.invoke("job:voice", p),
-  render: (p) => ipcRenderer.invoke("job:render", p),
+  render: (p, automatic) => ipcRenderer.invoke("job:render", p, automatic),
   saveVideoCopy: (p) => ipcRenderer.invoke("job:save-video-copy", p),
   exportPlan: (p) => ipcRenderer.invoke("project:export", p),
   capCutRoot: choose => ipcRenderer.invoke("capcut:root",choose),
