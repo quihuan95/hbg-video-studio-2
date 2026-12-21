@@ -19,7 +19,13 @@ Trong đúng nhóm đã cấu hình, người dùng có ID trong `HBG_TELEGRAM_A
 
 ### Hàng chờ trên máy này
 
-Đặt thêm `HBG_FEEDBACK_LOCAL_QUEUE=1` để hiện nút giao việc và lưu trạng thái `queued`. Đây là hàng chờ do một phiên Codex có người điều phối nhận việc. Bấm nút trong Telegram chưa tự mở phiên Codex. Người điều phối xem hàng chờ bằng `node --env-file=.env.feedback-local automation/feedback/local-queue.mjs list`, nhận phiếu bằng `start MÃ_PHIẾU`, rồi ghi nhận PR bằng `pr MÃ_PHIẾU URL_PR`. Bot trả link PR trong nhóm. Muốn tự chạy từ nút giao việc, dùng workflow riêng tư và các thông tin triển khai bên dưới.
+Đặt thêm `HBG_FEEDBACK_LOCAL_QUEUE=1` để bật giao việc và duyệt bản dựng trong Telegram. Dịch vụ lưu trạng thái `queued`. Lịch Codex trên máy kiểm tra hàng chờ và chỉ xử lý phiếu đã giao. Người điều phối xem hàng chờ bằng `node --env-file=.env.feedback-local automation/feedback/local-queue.mjs list` và nhận phiếu bằng `start MÃ_PHIẾU`. Lệnh `read` và `assets` đọc nội dung và lấy ảnh của phiếu đã nhận.
+
+### Duyệt bản dựng và quay về phiên bản cũ
+
+- Chuẩn bị thay đổi trong worktree cục bộ ở detached HEAD, chạy kiểm thử và đóng gói Windows. Dùng `node --env-file=.env.feedback-local automation/feedback/release-queue.mjs review VERSION COMMIT THƯ_MỤC_RELEASE TIÊU_ĐỀ MÃ_PHIẾU`. Lệnh kiểm tra manifest có chữ ký và hash của hai gói. Bot gửi nút duyệt hoặc từ chối. Nếu thư mục có `preview-sidebar-VERSION.png`, bot gửi kèm ảnh xem trước.
+- Nút **Duyệt phát hành** ghi nhận chính xác bản dựng đã duyệt. Lịch trên máy chạy `release-queue.mjs publish ID` cho phiếu đã được duyệt. Công cụ kiểm tra lại artifact, từ chối nếu `main` đã thay đổi, push fast-forward vào `main` và đăng GitHub Release sau khi kiểm tra đủ ba tệp. Máy phát hành cần quyền ghi GitHub và Git Credential Manager đã đăng nhập. Các PR đã mở từ trước vẫn có thể xem trên GitHub.
+- Dùng **Quay về bản cũ** hoặc `/phienban@hbg_feedback_bot` để chọn một bản đã phát hành. Lịch gọi `build-rollback.mjs ID` để dựng lại mã ứng dụng cũ với số phiên bản cao hơn bản đang chạy. Sau khi kiểm thử và đóng gói, bot gửi một bản chờ duyệt mới. Dữ liệu dự án trên máy không được tua ngược trong quy trình này.
 
 ## Cài dịch vụ và bot
 

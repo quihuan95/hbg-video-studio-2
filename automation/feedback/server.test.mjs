@@ -90,6 +90,40 @@ test("Telegram mentions and photo captions create one receipt per request and ig
     ["photo-after", "photo-before", "photo-tagged"]);
 });
 
+test("only the configured Telegram owner can approve a candidate and queue a real older version", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const messages = [];
+  const reply = awaitable => Response.json({ok:true,result:awaitable});
+  const assets = version => [...["Setup", "Portable"].map(kind => ({name:`HBG-Studio-${kind}-${version}.exe`,state:"uploaded"})),
+    {name:"hbg-update.json",state:"uploaded"}];
+  const config = { telegramOnly:true, localQueue:true, reportCode:"unused", telegramToken:"test", chatId:"-42", admins:new Set(["7"]) };
+  const service = createFeedbackService(config, db, async (url, options) => {
+    if (url.startsWith("https://api.github.com/")) return Response.json(["0.1.13", "0.1.14"].map(version =>
+      ({tag_name:`v${version}`,draft:false,prerelease:false,assets:assets(version)})));
+    if (url.endsWith("/sendMessage")) messages.push(JSON.parse(options.body));
+    return reply({message_id:56});
+  });
+  const id = "123456789abc";
+  db.prepare(`INSERT INTO release_reviews (id,version,base,commit_sha,folder,manifest_hash,title,state,changed)
+    VALUES (?, '0.1.15', 'base', 'candidate-sha', 'folder', 'hash', 'Đổi logo', 'review', 1)`).run(id);
+  await service.tick();
+  assert.equal(messages[0].reply_markup.inline_keyboard[0][0].callback_data, `release:approve:${id}`);
+  const click = (user, chat, data) => service.processUpdate({callback_query:{id:"callback",from:{id:user},message:{message_id:56,chat:{id:chat}},data}});
+  await click(9, -42, `release:approve:${id}`);
+  await click(7, -2, `release:approve:${id}`);
+  assert.equal(db.prepare("SELECT state FROM release_reviews").get().state, "review");
+  await click(7, -42, `release:approve:${id}`);
+  await click(7, -42, `release:reject:${id}`);
+  assert.equal(db.prepare("SELECT state FROM release_reviews").get().state, "approved");
+  await click(7, -42, "release:versions");
+  assert.deepEqual(messages[1].reply_markup.inline_keyboard.map(row => row[0].callback_data), ["release:back:v0.1.13"]);
+  await click(7, -42, "release:back:v0.1.14");
+  await click(7, -42, "release:back:v0.1.13");
+  await click(7, -42, "release:back:v0.1.13");
+  assert.deepEqual(db.prepare("SELECT tag FROM release_rollbacks").all().map(row => row.tag), ["v0.1.13"]);
+});
+
 test("report, authorized assignment, private runner claim, and draft PR notification", async t => {
   const attempts = [];
   const db = new DatabaseSync(":memory:");

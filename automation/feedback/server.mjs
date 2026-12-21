@@ -1,10 +1,12 @@
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { parseTelegramIntake, telegramImage } from "./telegram-intake.mjs";
+import { decideRelease, migrateReleases, publishedVersions, queueRollback, releaseId, releaseTag } from "./release-store.mjs";
 
 const targetRepo = "quihuan95/hbg-video-studio-2";
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -102,6 +104,7 @@ export function createFeedbackService(config, db, fetcher = fetch) {
     CREATE TABLE IF NOT EXISTS telegram_images (report_id TEXT NOT NULL, file_id TEXT NOT NULL,
       mime_type TEXT NOT NULL, PRIMARY KEY (report_id, file_id));
     INSERT OR IGNORE INTO telegram_cursor VALUES (1, 0);`);
+  migrateReleases(db);
   const get = id => db.prepare("SELECT * FROM reports WHERE id=?").get(id);
   const canAssign = !config.telegramOnly || config.localQueue;
   let botUsername;
@@ -172,6 +175,52 @@ export function createFeedbackService(config, db, fetcher = fetch) {
     return String(message?.chat?.id) === config.chatId && !sender?.is_bot && config.admins.has(String(sender?.id));
   }
 
+  const versionMenu = { text: "Quay về bản cũ", callback_data: "release:versions" };
+  async function sendVersions(sourceMessage) {
+    const releases = await publishedVersions(fetcher);
+    const options = releases.slice(1, 10);
+    if (!options.length) {
+      await send("Chưa có bản cũ đủ các tệp cập nhật để quay lại.", {reply_parameters: {message_id: sourceMessage}});
+      return;
+    }
+    await send(`Bản đang phát hành ${releases[0].tag_name}. Chọn bản cũ để dựng lại. Bot sẽ gửi bản dựng cho bạn duyệt trước khi phát hành.`, {
+      reply_parameters: {message_id: sourceMessage},
+      reply_markup: {inline_keyboard: options.map(item => [{text: `Quay về ${item.tag_name}`, callback_data: `release:back:${item.tag_name}`}])},
+    });
+  }
+
+  async function releaseCallback(callback) {
+    const answer = text => telegram("answerCallbackQuery", {callback_query_id: callback.id, text}).catch(() => {});
+    if (!config.localQueue || !canManage(callback.message, callback.from)) {
+      await answer("Bạn không có quyền duyệt bản cập nhật.");
+      return;
+    }
+    if (callback.data === "release:versions") {
+      await answer("Đang lấy danh sách bản phát hành.");
+      await sendVersions(callback.message.message_id).catch(() => send("Chưa đọc được danh sách bản phát hành. Hãy thử lại."));
+      return;
+    }
+    const [, operation, target] = callback.data.split(":");
+    if (operation === "back" && releaseTag.test(target)) {
+      const versions = await publishedVersions(fetcher).catch(() => []);
+      if (!versions.slice(1).some(item => item.tag_name === target)) {
+        await answer("Bản cũ không còn trong danh sách. Hãy mở lại danh sách phiên bản.");
+        return;
+      }
+      const result = queueRollback(db, target);
+      await answer(result ? `Đã xếp dựng lại ${target}. Bạn sẽ duyệt trước khi phát hành.` : "Bản này đã có trong hàng chờ.");
+      if (result) await send(`Đã xếp dựng lại ${target} · #${result.id}.`, {reply_parameters: {message_id: callback.message.message_id}});
+      return;
+    }
+    if (releaseId.test(target) && ["approve", "reject"].includes(operation)) {
+      const result = decideRelease(db, target, operation === "approve" ? "approved" : "rejected");
+      await answer(result ? operation === "approve" ? `Đã duyệt và xếp phát hành v${result.version}.` : `Đã từ chối v${result.version}.`
+        : "Bản này đã được xử lý hoặc hết hiệu lực.");
+      return;
+    }
+    await answer("Thao tác không hợp lệ.");
+  }
+
   function saveImages(id, images) {
     const insert = db.prepare("INSERT OR IGNORE INTO telegram_images VALUES (?, ?, ?)");
     for (const image of images) insert.run(id, image.fileId, image.type);
@@ -225,13 +274,17 @@ export function createFeedbackService(config, db, fetcher = fetch) {
   async function processUpdate(update) {
     const callback = update.callback_query;
     if (callback) {
+      if (typeof callback.data === "string" && callback.data.startsWith("release:")) {
+        await releaseCallback(callback);
+        return;
+      }
       if (!canAssign) return;
       const id = /^assign:([\da-f-]+)$/.exec(callback.data || "")?.[1];
       const report = id && canManage(callback.message, callback.from) ? get(id) : undefined;
       let answer = "Bạn không có quyền giao phiếu này.";
       if (report) {
         const result = db.prepare(`UPDATE reports SET state='queued', run=NULL, pr=NULL, notified=NULL, changed=?
-          WHERE id=? AND state IN ('new', 'failed', 'no-change') AND message IS NOT NULL`).run(now(), report.id);
+          WHERE id=? AND state IN ('new', 'failed', 'no-change','release-rejected') AND message IS NOT NULL`).run(now(), report.id);
         answer = result.changes
           ? config.localQueue ? "Đã xếp phiếu vào hàng chờ Codex trên máy này." : "Đã giao Codex xử lý."
           : "Phiếu đã được giao hoặc đã có PR.";
@@ -240,9 +293,14 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       return;
     }
     const message = update.message;
+    if (config.localQueue && message && canManage(message, message.from) && botUsername &&
+        [`/phienban@${botUsername.toLowerCase()}`, "/phienban"].includes(message.text?.trim().toLowerCase())) {
+      await sendVersions(message.message_id).catch(() => send("Chưa đọc được danh sách bản phát hành. Hãy thử lại."));
+      return;
+    }
     if (!message || acceptTelegramReport(message)) return;
     if (canAssign && message.reply_to_message && typeof message.text === "string" && canManage(message, message.from)) {
-      db.prepare(`UPDATE reports SET note=? WHERE message=? AND state IN ('new', 'failed', 'no-change')`)
+      db.prepare(`UPDATE reports SET note=? WHERE message=? AND state IN ('new', 'failed', 'no-change','release-rejected')`)
         .run(message.text.trim().slice(0, 1500), message.reply_to_message.message_id);
     }
   }
@@ -336,6 +394,46 @@ export function createFeedbackService(config, db, fetcher = fetch) {
       (?=1 AND state IN ('pr','failed','no-change') AND COALESCE(notified,'')<>state) ORDER BY changed LIMIT 10`)
       .all(canAssign ? 1 : 0);
     for (const report of pending) await notify(report).catch(() => console.error(`Telegram notification pending for ${short(report.id)}`));
+    if (config.localQueue) {
+      const updates = db.prepare(`SELECT * FROM release_reviews WHERE state IN ('review','approved','rejected','stale','published','failed')
+        AND COALESCE(notified,'')<>state ORDER BY changed LIMIT 5`).all();
+      for (const item of updates) {
+        const status = { review: `Chờ duyệt v${item.version}\n${item.title}\nCommit ${item.commit_sha.slice(0,8)}${item.rollback_tag ? ` · Dựng lại từ ${item.rollback_tag}` : ""}\nBấm duyệt để đưa bản dựng đã kiểm tra lên main và phát hành cập nhật.`,
+          approved: `Đã duyệt v${item.version}. Đang chờ lượt phát hành.`, rejected: `Đã từ chối v${item.version}.`,
+          stale: `v${item.version} cần dựng và duyệt lại vì nhánh main hoặc bản phát hành đã thay đổi.`,
+          published: `Đã phát hành v${item.version}.\n${item.link}`, failed: `Phát hành v${item.version} gặp lỗi. Cần kiểm tra trước khi thử lại.` };
+        const buttons = item.state === "review" ? [[{text: `Duyệt phát hành v${item.version}`, callback_data: `release:approve:${item.id}`},
+          {text: "Từ chối", callback_data: `release:reject:${item.id}`}], [versionMenu]] : [[versionMenu]];
+        const report = item.report && get(item.report);
+        const source = report && db.prepare("SELECT source_message FROM telegram_reports WHERE report_id=?").get(report.id);
+        const replyTo = source?.source_message ?? report?.message;
+        try {
+          const reply = replyTo ? {message_id: replyTo, allow_sending_without_reply: true} : undefined;
+          const preview = resolve(item.folder, `preview-sidebar-${item.version}.png`);
+          const previewSize = item.state === "review" ? (await stat(preview).catch(() => null))?.size : 0;
+          if (previewSize > 0 && previewSize <= 1024 * 1024) {
+            const form = new FormData();
+            form.set("chat_id", config.chatId);
+            form.set("caption", status[item.state]);
+            form.set("reply_markup", JSON.stringify({inline_keyboard: buttons}));
+            if (reply) form.set("reply_parameters", JSON.stringify(reply));
+            form.set("photo", new Blob([await readFile(preview)], {type:"image/png"}), "preview.png");
+            await telegram("sendPhoto", form, true);
+          } else {
+            await send(status[item.state], {reply_markup: {inline_keyboard: buttons}, ...(reply ? {reply_parameters: reply} : {})});
+          }
+          db.prepare("UPDATE release_reviews SET notified=? WHERE id=? AND state=?").run(item.state, item.id, item.state);
+        } catch { console.error(`Telegram release notification pending for ${item.id}`); }
+      }
+      const failures = db.prepare(`SELECT id,tag FROM release_rollbacks WHERE state='failed' AND notified IS NULL LIMIT 5`).all();
+      for (const item of failures) {
+        try {
+          await send(`Chưa dựng được bản quay về ${item.tag} · #${item.id}. Bản đang phát hành chưa thay đổi.`,
+            {reply_markup:{inline_keyboard:[[versionMenu]]}});
+          db.prepare("UPDATE release_rollbacks SET notified='failed' WHERE id=?").run(item.id);
+        } catch { console.error(`Telegram rollback notification pending for ${item.id}`); }
+      }
+    }
   }
   return { server, poll, tick, processUpdate, checkAutomationRepo };
 }
