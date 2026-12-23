@@ -1,4 +1,5 @@
 import {AppUpdates} from "./AppUpdates";
+import {PublishingView} from "./PublishingView";
 import { FeedbackDialog } from "./FeedbackDialog";
 import type { FeedbackKind } from "../shared/feedback";
 import {editNarration,narrationGroups,removePicture,timedSubtitleGroup} from "../shared/narration";
@@ -105,7 +106,7 @@ function App() {
   const [brand, setBrand] = useState<Partial<Project>>({});
   const newProject = () => ({ ...createProject(), ...brand, brandApplied: Object.keys(brand).length > 0 });
   const [tab, setTab] = useState(0);
-  const [view, setView] = useState<"editor" | "projects" | "stock" | "library">("editor");
+  const [view, setView] = useState<"editor" | "projects" | "stock" | "library" | "publishing">("editor");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; step: string; error: string }>();
   const [capcutPath, setCapcutPath] = useState(() => {
@@ -553,6 +554,7 @@ function App() {
             Không gian dựng
           </button>
           <button disabled={busy} className={view==="stock"?"active":""} onClick={()=>setView("stock")}><FolderOpen size={18}/>Kho footage</button>
+          <button disabled={busy} className={view==="publishing"?"active":""} onClick={()=>setView("publishing")}><Upload size={18}/>Đăng video</button>
           <button disabled={busy} className={view==="library"?"active":""} onClick={()=>setView("library")}><Film size={18}/>Thư viện mã cảnh</button>
         </nav>
         <div className="sidebar-projects">
@@ -614,7 +616,7 @@ function App() {
             <span>
               {view === "projects"
                 ? "Dự án của tôi"
-                : view === "stock" ? "Kho footage" : view === "library" ? "Thư viện mã cảnh" : "Video mới"}
+                : view === "publishing" ? "Đăng video" : view === "stock" ? "Kho footage" : view === "library" ? "Thư viện mã cảnh" : "Video mới"}
             </span>
           </div>
           <div className="header-right">
@@ -632,7 +634,7 @@ function App() {
         </header>
         <main>
           <AppUpdates startup/>
-          {view==="stock" ? <StockView project={project} add={assets=>{
+          {view==="publishing" ? <PublishingView/> : view==="stock" ? <StockView project={project} add={assets=>{
             update(addSources(project,assets));
             setView("editor");setTab(0);setNotice("Đã thêm "+assets.length+" file từ kho. Chưa gọi AI.");
           }}/> : view === "library" ? <SceneLibrary key={JSON.stringify(catalog)} catalog={catalog} assets={[...project.assets,...projects.flatMap(p=>p.assets)]} save={async (rows,groups)=>{if (!api) throw new Error("Cần mở ứng dụng desktop."); setCatalog({rows:await api.saveSceneLibrary(rows,groups),groups});}}/> : view === "projects" ? (
@@ -1426,7 +1428,7 @@ function SettingsModal({
           <fieldset disabled={busy || saving}>
             <AppUpdates/>
             <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
-            <div className="export-actions">
+            <div className="export-actions settings-drive-actions">
               <button type="button" className="secondary" disabled={driveConnecting} onClick={async()=>{
                 if(!api)return;
                 setDriveConnecting(true);

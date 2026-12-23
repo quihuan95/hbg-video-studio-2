@@ -1,4 +1,6 @@
 import {lookup,newer,stage} from "./updates";
+import {Publishing} from "./publishing";
+import {mediaResponse} from "./media-response";
 import { feedbackEndpoint, sendFeedback } from "./feedback";
 import {sceneAngles,sceneEntrance,sizedTextCues,visualProject,type SceneReview} from "../shared/scene-review";
 import {scanPaths} from "./footage-paths";
@@ -77,6 +79,7 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: "hbg-media",
     privileges: {
+      standard: true,
       secure: true,
       supportFetchAPI: true,
       stream: true,
@@ -1371,7 +1374,7 @@ app
     protocol.handle("hbg-media", async (req) => {
       try {
         const p = check(decodeURIComponent(new URL(req.url).pathname.slice(1)));
-        return net.fetch(pathToFileURL(p).toString(), { headers: req.headers });
+        return await mediaResponse(p,req);
       } catch {
         return new Response("Forbidden", { status: 403 });
       }
@@ -1387,6 +1390,24 @@ app
         return fn(...args);
       });
     const appInfo = JSON.parse(await fs.readFile(path.resolve(__dirname, "../../package.json"), "utf8"));
+    const publishing=new Publishing(path.join(dataDir(),"publishing"),grant,probe);
+    app.on("before-quit",event=>{
+      if(publishing.uploading){event.preventDefault();dialog.showMessageBoxSync({type:"info",message:"Đang tải video lên nền tảng. Vui lòng đợi hoàn tất trước khi đóng ứng dụng."});}
+    });
+    handle("publishing:open-link",async raw=>{
+      const url=new URL(z.string().max(2048).parse(raw));
+      if(url.protocol!=="https:"||url.username||url.password||!["developers.google.com","console.cloud.google.com","security.google.com","developers.tiktok.com","www.tiktok.com","www.youtube.com","studio.youtube.com"].includes(url.hostname))throw new Error("Liên kết không được hỗ trợ.");
+      await shell.openExternal(url.toString());
+    });
+    handle("publishing:list",()=>publishing.list());
+    handle("publishing:configure",(platform,config)=>publishing.configure(platform,config));
+    handle("publishing:connect",platform=>publishing.connect(platform));
+    handle("publishing:disconnect",id=>publishing.disconnect(id));
+    handle("publishing:edit",(id,patch)=>publishing.edit(id,patch));
+    handle("publishing:choose",(id,kind)=>publishing.choose(id,kind));
+    handle("publishing:creator",id=>publishing.creator(id));
+    handle("publishing:send",input=>publishing.send(input));
+    handle("publishing:refresh",(post,attempt)=>publishing.refresh(post,attempt));
     const reports = feedbackEndpoint(process.env.HBG_FEEDBACK_URL || appInfo.hbgFeedbackEndpoint || "");
     const reportCode = process.env.HBG_FEEDBACK_CODE?.trim() || "";
     handle("feedback:status", () => ({ available: !!reports, needsCode: !reportCode, version: appInfo.version }));
@@ -1916,6 +1937,8 @@ app
       const cover=await generateCover(p);
       const destinationPath=draftPath ? await exportCapCut(p, draftPath,cover) : await createCapCut(p, await capCutRoot(),cover);
       stock.record(p,"CapCut",destinationPath);
+      try {await publishing.capture(p,destinationPath,cover);}
+      catch {throw new Error(`Draft CapCut đã lưu tại ${destinationPath}, nhưng chưa lưu được bài đăng. Kiểm tra quyền ghi/ổ đĩa rồi xuất lại để tạo bài trong menu Đăng video.`);}
       return destinationPath;
     });
     handle("file:reveal", (p) =>
@@ -1939,6 +1962,7 @@ app
       win.show();
       console.log("HBG Studio: window ready");
     });
+    win.on("close",event=>{if(publishing.uploading){event.preventDefault();dialog.showMessageBoxSync(win,{type:"info",message:"Đang tải video. Vui lòng đợi lượt tải hoàn tất trước khi đóng."});}});
     win.webContents.on("did-fail-load", (_event, code, message) =>
       console.error("Không thể tải giao diện:", code, message),
     );

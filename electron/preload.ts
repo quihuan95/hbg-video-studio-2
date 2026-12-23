@@ -1,6 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { StudioApi } from "../shared/types";
 const api: StudioApi = {
+  publishing: {
+    openLink:url=>ipcRenderer.invoke("publishing:open-link",url),
+    list:()=>ipcRenderer.invoke("publishing:list"),
+    configure:(platform,config)=>ipcRenderer.invoke("publishing:configure",platform,config),
+    connect:platform=>ipcRenderer.invoke("publishing:connect",platform),
+    disconnect:id=>ipcRenderer.invoke("publishing:disconnect",id),
+    edit:(id,patch)=>ipcRenderer.invoke("publishing:edit",id,patch),
+    choose:(id,kind)=>ipcRenderer.invoke("publishing:choose",id,kind),
+    creator:id=>ipcRenderer.invoke("publishing:creator",id),
+    send:input=>ipcRenderer.invoke("publishing:send",input),
+    refresh:(post,attempt)=>ipcRenderer.invoke("publishing:refresh",post,attempt),
+  },
   feedbackStatus: () => ipcRenderer.invoke("feedback:status"),
   submitFeedback: draft => ipcRenderer.invoke("feedback:submit", draft),
   proposeSceneReview: (p,id,request) => ipcRenderer.invoke("scene-review:propose",p,id,request),

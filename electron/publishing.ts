@@ -1,0 +1,179 @@
+import {safeStorage,dialog,nativeImage} from "electron";
+import {promises as fs,createReadStream} from "node:fs";
+import {createHash,randomUUID} from "node:crypto";
+import path from "node:path";
+import {z} from "zod";
+import type {Project} from "../shared/types";
+import {publication} from "../shared/publication";
+import {platformSchema,postEditSchema,sendSchema,tiktokChunks,validateSend,type PublishPost,type PublishAttempt,type CreatorInfo} from "../shared/publishing";
+import {PublishingAuth,ProviderError,request,responseJson} from "./publishing-auth";
+
+type Attempt=PublishAttempt&{session?:string};
+type Post=Omit<PublishPost,"attempts">&{attempts:Attempt[]};
+const idSchema=z.string().uuid();
+export class Publishing {
+  private posts:Post[]=[];
+  private writes=Promise.resolve();
+  private busy=false;
+  private auth:PublishingAuth;
+  private initialized?:Promise<void>;
+  constructor(private dir:string,private grant:(p:string)=>string,private probe:(file:string)=>Promise<any>){this.auth=new PublishingAuth(dir);}
+  get uploading(){return this.busy;}
+  private init(){return this.initialized??=(async()=>{
+    await fs.mkdir(this.dir,{recursive:true});await this.auth.load();
+    try{this.posts=JSON.parse(await fs.readFile(path.join(this.dir,"posts.json"),"utf8"));}
+    catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw new Error("Không đọc được danh sách bài đăng. Dữ liệu được giữ nguyên.");}
+    for(const p of this.posts)for(const a of p.attempts)if(a.state==="uploading"){a.state="unknown";a.message="Ứng dụng đã đóng khi tải. Kiểm tra trạng thái trước khi gửi lại.";}
+  })();}
+  private save(){
+    const data=JSON.stringify(this.posts,null,2);
+    const work=this.writes.catch(()=>{}).then(async()=>{const file=path.join(this.dir,"posts.json");await fs.writeFile(file+".tmp",data);await fs.rename(file+".tmp",file);});this.writes=work;return work;
+  }
+  private post(id:unknown){const p=this.posts.find(p=>p.id===idSchema.parse(id));if(!p)throw new Error("Không tìm thấy bài đăng.");return p;}
+  private editable(p:Post){if(this.busy||p.attempts.some(a=>a.state!=="failed"))throw new Error("Bài đã gửi/đang xử lý. Xuất draft mới để tạo phiên bản nội dung khác.");}
+  async list(){await this.init();for(const p of this.posts){if(p.thumbnail)this.grant(p.thumbnail);if(p.video)this.grant(p.video.path);}return {...this.auth.publicState(),posts:this.posts.map(p=>({...p,attempts:p.attempts.map(({session,...a})=>a)}))};}
+  async capture(p:Project,draftPath:string,cover?:string){
+    await this.init();const id=randomUUID(),meta=publication(p);
+    const thumbnail=cover?path.join(this.dir,id+".jpg"):undefined;
+    if(thumbnail)await fs.copyFile(cover!,thumbnail);
+    this.posts.unshift({id,projectId:p.id,projectName:p.title||meta.title,createdAt:new Date().toISOString(),draftPath,
+      title:meta.title.slice(0,100),description:meta.description,caption:(meta.title+"\n\n"+meta.description).slice(0,2200),thumbnail,attempts:[]});
+    try{await this.save();}catch(e){this.posts=this.posts.filter(p=>p.id!==id);throw e;}
+  }
+  async configure(platform:unknown,raw?:unknown){
+    await this.init();const target=platformSchema.parse(platform);
+    if(target==="youtube"){
+      const result=await dialog.showOpenDialog({title:"Chọn OAuth Desktop JSON từ Google Cloud",properties:["openFile"],filters:[{name:"OAuth JSON",extensions:["json"]}]});
+      if(result.canceled)return;
+      const parsed=JSON.parse(await fs.readFile(result.filePaths[0],"utf8"));
+      const config=z.object({client_id:z.string().endsWith(".apps.googleusercontent.com"),client_secret:z.string().min(1)}).parse(parsed.installed);
+      await this.auth.configure(target,{clientKey:config.client_id,clientSecret:config.client_secret});
+    }else await this.auth.configure(target,z.object({clientKey:z.string().trim().min(1).max(500),clientSecret:z.string().trim().min(1).max(1000)}).parse(raw));
+  }
+  async connect(platform:unknown){await this.init();await this.auth.connect(platformSchema.parse(platform));}
+  async disconnect(id:unknown){await this.init();if(this.busy)throw new Error("Đợi lượt tải video hoàn tất.");await this.auth.disconnect(z.string().parse(id));}
+  async edit(id:unknown,raw:unknown){await this.init();const p=this.post(id);this.editable(p);Object.assign(p,postEditSchema.parse(raw));await this.save();}
+  async choose(id:unknown,kind:unknown){
+    await this.init();const p=this.post(id);this.editable(p);const type=z.enum(["video","thumbnail"]).parse(kind);
+    const result=await dialog.showOpenDialog({title:type==="video"?"Chọn video thành phẩm từ CapCut":"Chọn thumbnail YouTube",properties:["openFile"],filters:[{name:type,extensions:type==="video"?["mp4","mov","webm"]:["png","jpg","jpeg"]}]});
+    if(result.canceled)return;const file=result.filePaths[0];const stat=await fs.stat(file);
+    if(type==="thumbnail"){
+      if(stat.size>2*1024*1024||nativeImage.createFromPath(file).isEmpty())throw new Error("Thumbnail PNG/JPG hợp lệ, tối đa 2 MB.");
+      const dest=path.join(this.dir,p.id+"-"+randomUUID()+path.extname(file));await fs.copyFile(file,dest);this.editable(p);p.thumbnail=dest;
+    }else{
+      const info=await this.probe(file),video=info.streams?.find((s:any)=>s.codec_type==="video");
+      const duration=Number(info.format?.duration);
+      if(!video||!Number.isFinite(duration)||duration<=0)throw new Error("Không đọc được video thành phẩm.");
+      const hash=await this.hash(file),rate=String(video.avg_frame_rate||video.r_frame_rate||"0/1").split("/").map(Number);
+      const fps=rate[0]/(rate[1]||1);
+      this.editable(p);p.video={path:file,size:stat.size,mtimeMs:stat.mtimeMs,duration,width:video.width,height:video.height,hash,fps,codec:video.codec_name||""};
+    }
+    await this.save();
+  }
+  private async hash(file:string){const hash=createHash("sha256");for await(const bytes of createReadStream(file))hash.update(bytes);return hash.digest("hex");}
+  private async unchanged(p:Post){
+    if(!p.video)throw new Error("Chưa chọn video.");const stat=await fs.stat(p.video.path);
+    if(stat.size!==p.video.size||stat.mtimeMs!==p.video.mtimeMs||await this.hash(p.video.path)!==p.video.hash)throw new Error("File đã thay đổi từ lúc chọn. Hãy chọn lại video trước khi đăng.");
+  }
+  private async tt(accountId:string,endpoint:string,body?:unknown){
+    return (await responseJson(await request("https://open.tiktokapis.com/v2/post/publish/"+endpoint+"/",{method:"POST",headers:{Authorization:"Bearer "+await this.auth.token(accountId),"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined}))).data;
+  }
+  async creator(accountId:unknown):Promise<CreatorInfo>{
+    await this.init();const id=z.string().parse(accountId);if(this.auth.account(id).platform!=="tiktok")throw new Error("Chọn tài khoản TikTok.");
+    return z.object({creator_nickname:z.string(),creator_username:z.string(),privacy_level_options:z.array(z.string()).min(1),comment_disabled:z.boolean(),duet_disabled:z.boolean(),stitch_disabled:z.boolean(),max_video_post_duration_sec:z.number().positive()}).parse(await this.tt(id,"creator_info/query"));
+  }
+  async send(raw:unknown){
+    await this.init();if(this.busy)throw new Error("Đang tải video khác.");const input=sendSchema.parse(raw),p=this.post(input.postId),account=this.auth.account(input.accountId);
+    this.busy=true;let attempt:Attempt|undefined;
+    try{
+      const creator=account.platform==="tiktok"?await this.creator(account.id):undefined;
+      validateSend(p,account,input,creator);await this.unchanged(p);
+      if(this.posts.some(other=>other.id!==p.id&&other.video?.hash===p.video!.hash&&other.attempts.some(a=>a.accountId===account.id&&a.state!=="failed")))throw new Error("Video này đã được gửi vào kênh trong bài đăng khác.");
+      if(account.platform==="youtube"&&p.thumbnail&&(await fs.stat(p.thumbnail)).size>2*1024*1024)throw new Error("Thumbnail YouTube quá 2 MB. Chọn ảnh nhỏ hơn.");
+      const token=await this.auth.token(account.id);
+      attempt={id:randomUUID(),accountId:account.id,platform:account.platform,accountName:account.name,createdAt:new Date().toISOString(),state:"uploading",progress:0,privacy:input.privacy};p.attempts.push(attempt);await this.save();
+      if(account.platform==="youtube"){
+        const response=await request("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Upload-Content-Type":this.mime(p.video!.path),"X-Upload-Content-Length":String(p.video!.size)},body:JSON.stringify({snippet:{title:p.title,description:p.description,categoryId:"22"},status:{privacyStatus:input.privacy,selfDeclaredMadeForKids:input.madeForKids,containsSyntheticMedia:input.synthetic}})});
+        if(!response.ok){if(response.status>=400&&response.status<500)attempt.state="failed";await responseJson(response);}
+        const session=response.headers.get("location");if(!session)throw new Error("YouTube không trả phiên tải video.");
+        this.sessionUrl(session);attempt.session=safeStorage.encryptString(session).toString("base64");await this.save();
+        await this.youtubeUpload(p,attempt,0);
+      }else{
+        const chunks=tiktokChunks(p.video!.size);
+        const data=await this.tt(account.id,"video/init",{post_info:{title:p.caption,privacy_level:input.privacy,disable_comment:!input.comment||creator!.comment_disabled,disable_duet:!input.duet||creator!.duet_disabled,disable_stitch:!input.stitch||creator!.stitch_disabled,video_cover_timestamp_ms:input.coverMs,brand_content_toggle:input.paidBrand,brand_organic_toggle:input.ownBrand,is_aigc:input.synthetic},source_info:{source:"FILE_UPLOAD",video_size:p.video!.size,chunk_size:chunks.chunk,total_chunk_count:chunks.count}});
+        if(typeof data.publish_id!=="string"||!data.publish_id)throw new Error("TikTok chưa trả mã lượt đăng.");
+        attempt.remoteId=data.publish_id;await this.save();
+        attempt.session=safeStorage.encryptString(this.tiktokUrl(data.upload_url)).toString("base64");await this.save();
+        await this.tiktokUpload(p,attempt,0);
+        attempt.state="processing";attempt.message="TikTok đang xử lý; chưa xác nhận đã đăng.";
+      }
+      await this.save();
+    }catch(e){if(attempt){if(attempt.state==="uploading")attempt.state=!attempt.remoteId&&!attempt.session&&e instanceof ProviderError&&e.status<500?"failed":"unknown";attempt.message=(e as Error).message;await this.save();}throw e;}
+    finally{this.busy=false;}
+  }
+  private mime(file:string){return /\.webm$/i.test(file)?"video/webm":/\.mov$/i.test(file)?"video/quicktime":"video/mp4";}
+  private tiktokUrl(raw:string){const u=new URL(raw);if(u.protocol!=="https:"||u.username||u.password||!(u.hostname==="tiktokapis.com"||u.hostname.endsWith(".tiktokapis.com")))throw new Error("Địa chỉ tải TikTok không hợp lệ.");return u.toString();}
+  private async tiktokUpload(p:Post,a:Attempt,offset:number){
+    const chunks=tiktokChunks(p.video!.size);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>p.video!.size||offset!==p.video!.size&&!chunks.ranges.some(r=>r.start===offset))throw new Error("TikTok chưa xác nhận trọn phần đã tải. Kiểm tra lại sau; không tạo bài mới.");
+    const upload=this.tiktokUrl(safeStorage.decryptString(Buffer.from(a.session!,"base64")));
+    const file=await fs.open(p.video!.path,"r");try{
+      for(const range of chunks.ranges.filter(r=>r.start>=offset)){
+        const bytes=Buffer.alloc(range.end-range.start+1),read=await file.read({buffer:bytes,position:range.start});if(read.bytesRead!==bytes.length)throw new Error("File video thay đổi trong lúc tải.");
+        const res=await request(upload,{method:"PUT",headers:{"Content-Type":this.mime(p.video!.path),"Content-Range":`bytes ${range.start}-${range.end}/${p.video!.size}`,"Content-Length":String(bytes.length)},body:bytes});
+        if(!res.ok)throw new Error(`TikTok tải file HTTP ${res.status}. Kiểm tra trạng thái trước khi gửi lại.`);
+        a.progress=Math.round((range.end+1)/p.video!.size*100);await this.save();
+      }
+    }finally{await file.close();}
+  }
+  private sessionUrl(session:string){const u=new URL(session);if(u.protocol!=="https:"||!(["www.googleapis.com","youtube.googleapis.com"].includes(u.hostname))||u.username||u.password)throw new Error("Phiên tải YouTube không hợp lệ.");return session;}
+  private async youtubeUpload(p:Post,a:Attempt,start:number){
+    const session=this.sessionUrl(safeStorage.decryptString(Buffer.from(a.session!,"base64"))),file=await fs.open(p.video!.path,"r");
+    try{
+      for(let offset=start;offset<p.video!.size;){
+        const length=Math.min(8*1024*1024,p.video!.size-offset),bytes=Buffer.alloc(length);const read=await file.read({buffer:bytes,position:offset});if(read.bytesRead!==length)throw new Error("File video thay đổi trong lúc tải.");
+        const res=await request(session,{method:"PUT",headers:{Authorization:"Bearer "+await this.auth.token(a.accountId),"Content-Type":this.mime(p.video!.path),"Content-Length":String(length),"Content-Range":`bytes ${offset}-${offset+length-1}/${p.video!.size}`},body:bytes});
+        if(res.status===308){const end=Number(/bytes=0-(\d+)/.exec(res.headers.get("range")||"")?.[1]);if(!Number.isFinite(end)||end+1<=offset)throw new Error("YouTube chưa xác nhận phần đã tải.");offset=end+1;a.progress=Math.round(offset/p.video!.size*100);await this.save();}
+        else{const result=await responseJson(res);await this.youtubeComplete(p,a,result.id);return;}
+      }
+    }finally{await file.close();}
+  }
+  private async youtubeComplete(p:Post,a:Attempt,id:string){
+    if(!id||!/^[\w-]+$/.test(id))throw new Error("Chưa nhận được mã video YouTube.");
+    a.remoteId=id;a.url="https://www.youtube.com/watch?v="+id;a.state="processing";a.progress=100;a.message="Đã tải; YouTube đang xử lý. Kiểm tra trạng thái để hoàn tất thumbnail.";a.thumbnailState=p.thumbnail?"pending":undefined;delete a.session;await this.save();
+  }
+  async refresh(postId:unknown,attemptId:unknown){
+    await this.init();if(this.busy)throw new Error("Đang tải video. Đợi hoàn tất.");const p=this.post(postId),a=p.attempts.find(a=>a.id===idSchema.parse(attemptId));if(!a)throw new Error("Không tìm thấy lượt đăng.");
+    this.busy=true;
+    try{
+      if(a.platform==="youtube"){
+        if(a.session){
+          await this.unchanged(p);
+          const res=await request(this.sessionUrl(safeStorage.decryptString(Buffer.from(a.session,"base64"))),{method:"PUT",headers:{Authorization:"Bearer "+await this.auth.token(a.accountId),"Content-Length":"0","Content-Range":"bytes */"+p.video!.size}});
+          if(res.status===308){const match=/bytes=0-(\d+)/.exec(res.headers.get("range")||"");await this.youtubeUpload(p,a,match?Number(match[1])+1:0);}
+          else if(res.status===404||res.status===410){a.state="unknown";a.message="Phiên tải hết hạn. Kiểm tra YouTube Studio; không tự đăng lại để tránh trùng.";}
+          else await this.youtubeComplete(p,a,(await responseJson(res)).id);
+        }else if(a.remoteId){
+          const data=await responseJson(await request("https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails&id="+encodeURIComponent(a.remoteId),{headers:{Authorization:"Bearer "+await this.auth.token(a.accountId)}}));
+          const status=data.items?.[0]?.status?.uploadStatus;
+          a.state=status==="processed"?"published":["failed","rejected","deleted"].includes(status)?"failed":"processing";
+          a.message=status==="processed"?"YouTube đã xử lý xong; áp dụng quyền riêng tư bạn đã chọn.":"YouTube: "+(status||"chưa xác nhận");
+          if(data.items?.[0]?.processingDetails?.processingStatus==="succeeded"&&p.thumbnail&&a.thumbnailState!=="applied"){
+            try{await responseJson(await request("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId="+encodeURIComponent(a.remoteId),{method:"POST",headers:{Authorization:"Bearer "+await this.auth.token(a.accountId),"Content-Type":/\.png$/i.test(p.thumbnail)?"image/png":"image/jpeg"},body:await fs.readFile(p.thumbnail)}));a.thumbnailState="applied";}
+            catch{a.thumbnailState="failed";a.message="Video đã tải. Chưa đặt được thumbnail; bấm kiểm tra để thử lại hoặc chỉnh trong YouTube Studio.";}
+          }
+        }else a.message="Chưa có mã video. Kiểm tra YouTube Studio trước khi tạo bài mới.";
+      }else if(a.remoteId){
+        const data=await this.tt(a.accountId,"status/fetch",{publish_id:a.remoteId});
+        if(data.status==="PROCESSING_UPLOAD"&&a.session&&Number.isSafeInteger(data.uploaded_bytes)&&data.uploaded_bytes<p.video!.size){await this.unchanged(p);await this.tiktokUpload(p,a,data.uploaded_bytes);}
+        a.state=data.status==="PUBLISH_COMPLETE"?"published":data.status==="FAILED"?"failed":"processing";
+        if(a.state==="published"||a.state==="failed")delete a.session;
+        a.message=data.status+(data.fail_reason?" · "+data.fail_reason:"");
+        const ids=data.publicaly_available_post_id||data.publicly_available_post_id;
+        if(ids?.[0]&&/^\d+$/.test(String(ids[0])))a.url="https://www.tiktok.com/@_/video/"+ids[0];
+      }else a.message="Chưa có mã TikTok. Kiểm tra tài khoản trước khi tạo bài mới.";
+      await this.save();
+    }catch(e){a.message=(e as Error).message;await this.save();throw e;}
+    finally{this.busy=false;}
+  }
+}
