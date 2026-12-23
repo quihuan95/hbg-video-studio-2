@@ -1390,7 +1390,7 @@ app
         return fn(...args);
       });
     const appInfo = JSON.parse(await fs.readFile(path.resolve(__dirname, "../../package.json"), "utf8"));
-    const publishing=new Publishing(path.join(dataDir(),"publishing"),grant,probe);
+    const publishing=new Publishing(path.join(dataDir(),"publishing"),grant,probe,args=>processFile(ffmpeg(),args));
     app.on("before-quit",event=>{
       if(publishing.uploading){event.preventDefault();dialog.showMessageBoxSync({type:"info",message:"Đang tải video lên nền tảng. Vui lòng đợi hoàn tất trước khi đóng ứng dụng."});}
     });
@@ -1400,6 +1400,10 @@ app
       await shell.openExternal(url.toString());
     });
     handle("publishing:list",()=>publishing.list());
+    handle("publishing:open-video",file=>publishing.openVideo(file));
+    handle("publishing:create-thumbnail",(id,seconds)=>publishing.createThumbnail(id,seconds));
+    handle("publishing:scan-folder",choose=>publishing.scanFolder(choose));
+    handle("publishing:match-video",(file,id)=>publishing.matchVideo(file,id));
     handle("publishing:configure",(platform,config)=>publishing.configure(platform,config));
     handle("publishing:connect",platform=>publishing.connect(platform));
     handle("publishing:disconnect",id=>publishing.disconnect(id));

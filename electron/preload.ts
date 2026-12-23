@@ -4,6 +4,10 @@ const api: StudioApi = {
   publishing: {
     openLink:url=>ipcRenderer.invoke("publishing:open-link",url),
     list:()=>ipcRenderer.invoke("publishing:list"),
+    openVideo:file=>ipcRenderer.invoke("publishing:open-video",file),
+    createThumbnail:(id,seconds)=>ipcRenderer.invoke("publishing:create-thumbnail",id,seconds),
+    scanFolder:choose=>ipcRenderer.invoke("publishing:scan-folder",choose),
+    matchVideo:(file,id)=>ipcRenderer.invoke("publishing:match-video",file,id),
     configure:(platform,config)=>ipcRenderer.invoke("publishing:configure",platform,config),
     connect:platform=>ipcRenderer.invoke("publishing:connect",platform),
     disconnect:id=>ipcRenderer.invoke("publishing:disconnect",id),

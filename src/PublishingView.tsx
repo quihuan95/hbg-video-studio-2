@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
-import {Upload,Link,RefreshCw,Film,Settings2,Youtube,Music2,ArrowLeft,X} from "lucide-react";
+import {Upload,Link,RefreshCw,Film,FolderOpen,Settings2,Youtube,Music2,ArrowLeft,X} from "lucide-react";
 import type {PublishingApi,PublishingState,PublishPost,PublishAccount,Platform,CreatorInfo,SendPost} from "../shared/publishing";
+import {TIKTOK_COVER_SECONDS} from "../shared/publishing";
 
 const media=(file:string)=>"hbg-media://local/"+encodeURIComponent(file);
 const states={uploading:"Đang tải",processing:"Đang xử lý",published:"Hoàn tất",failed:"Thất bại",unknown:"Cần kiểm tra"};
@@ -10,6 +11,7 @@ export function PublishingView(){
   const api=window.studio?.publishing;
   const [state,setState]=useState<PublishingState>(),[selected,setSelected]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[config,setConfig]=useState(false);
   const [key,setKey]=useState(""),[secret,setSecret]=useState("");
+  const [browse,setBrowse]=useState(true);
   const channelDialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const dialog=channelDialog.current;if(!dialog)return;if(config&&!dialog.open)dialog.showModal();else if(!config&&dialog.open)dialog.close();},[config]);
   async function reload(){if(api)setState(await api.list());}
@@ -19,7 +21,7 @@ export function PublishingView(){
   const post=state?.posts.find(p=>p.id===selected);
   const open=(url:string)=>run(()=>api.openLink(url));
   return <div className="publishing-view">
-    <div className="page-heading"><div><h1>Đăng video</h1><p>Chọn video hoàn thiện và đăng lên kênh của bạn</p></div><button className="secondary" onClick={()=>setConfig(true)}><Settings2 size={16}/>Quản lý kênh</button></div>
+    <div className="page-heading"><div><h1>Đăng video</h1></div><button className="secondary" onClick={()=>setConfig(true)}><Settings2 size={16}/>Quản lý kênh</button></div>
     {error&&!config&&<div role="alert" className="publishing-error">{error}</div>}
     <dialog ref={channelDialog} className="publishing-channel-dialog" aria-labelledby="channel-dialog-title" onCancel={e=>{e.preventDefault();if(!busy)setConfig(false);}} onClose={()=>{setConfig(false);setSecret("");}}>
       <div className="publishing-channel-heading"><div><h2 id="channel-dialog-title">Quản lý kênh</h2><p>Kết nối và quản lý tài khoản YouTube, TikTok.</p></div><button type="button" className="secondary" aria-label="Đóng quản lý kênh" disabled={busy} onClick={()=>setConfig(false)}><X size={20}/></button></div>
@@ -71,8 +73,9 @@ export function PublishingView(){
     </div></dialog>
     {state&&!state.accounts.length&&!config&&<div className="info-note">Chưa có kênh kết nối. Mở “Quản lý kênh” để thêm tài khoản.</div>}
     {post?<PostEditor key={post.id} post={post} accounts={state!.accounts} api={api} reload={reload} parentBusy={busy} onBack={()=>setSelected("")}/>:<section className="publishing-library" aria-label="Thư viện video">
-      <div className="publishing-list-heading"><h2>Thư viện video <span className="muted">{state?.posts.length??0}</span></h2><button className="secondary" title="Làm mới danh sách" aria-label="Làm mới danh sách" disabled={busy} onClick={()=>run(reload)}><RefreshCw size={16}/></button></div>
-      {!state?<p role="status">Đang tải thư viện…</p>:!state.posts.length?<div className="publishing-card publishing-empty"><Film size={32}/><h2>Chưa có video</h2><p>Xuất draft CapCut để lưu bài vào thư viện, sau đó chọn video hoàn thiện để đăng.</p></div>:<div className="publishing-video-grid">
+      <div className="publishing-list-heading"><h2>Thư viện video</h2><div className="publishing-actions"><button className="primary" disabled={busy} onClick={()=>run(async()=>{await api.scanFolder(true);setBrowse(true);})}><FolderOpen size={16}/>Chọn thư mục</button>{state?.library&&<button className="secondary" disabled={busy} onClick={()=>setBrowse(!browse)}>{browse?"Dự án":"Thư mục"}</button>}<button className="secondary" title="Quét lại thư mục và làm mới" aria-label="Làm mới danh sách" disabled={busy} onClick={()=>run(()=>state?.library?api.scanFolder(false):reload())}><RefreshCw size={16}/></button></div></div>
+      {busy&&<p role="status">Đang xử lý… Quét thư mục và kiểm tra video lớn có thể mất vài phút.</p>}
+      {state?.library&&browse?<FolderLibrary key={state.library.root} state={state} busy={busy} open={setSelected} openFile={file=>run(async()=>{const id=await api.openVideo(file);setSelected(id);})} match={(file,id)=>run(()=>api.matchVideo(file,id))}/>:!state?<p role="status">Đang tải thư viện…</p>:!state.posts.length?<div className="publishing-card publishing-empty"><Film size={32}/><h2>Chưa có video</h2><p>Chọn thư mục video hoặc xuất draft CapCut để lưu thông tin dự án.</p></div>:<div className="publishing-video-grid">
         {state.posts.map(p=><button className="publishing-post publishing-video-card" key={p.id} disabled={busy} onClick={()=>{setSelected(p.id);setConfig(false);}}>
           <span className="publishing-card-cover">{p.thumbnail?<img src={media(p.thumbnail)} alt="" loading="lazy"/>:<Film size={40}/>}<span className="publishing-card-state">{p.attempts.length?states[p.attempts[p.attempts.length-1].state]:p.video?"Sẵn sàng chuẩn bị":"Chờ video"}</span>{p.video&&<span className="publishing-card-duration">{Math.floor(p.video.duration/60)}:{String(Math.floor(p.video.duration%60)).padStart(2,"0")}</span>}</span>
           <span className="publishing-card-info"><strong>{p.title}</strong><small>{new Date(p.createdAt).toLocaleDateString("vi-VN")} · {p.id.slice(0,8)}</small></span>
@@ -83,12 +86,34 @@ export function PublishingView(){
   </div>;
 }
 
+function FolderLibrary({state,busy,open,openFile,match}:{state:PublishingState;busy:boolean;open:(id:string)=>void;openFile:(file:string)=>void;match:(file:string,id:string)=>void}){
+  const [folder,setFolder]=useState("");const library=state.library!;
+  const [matching,setMatching]=useState("");
+  const entries=library.videos.map(v=>({...v,relative:v.relativePath.replace(/\\/g,"/")}));
+  const prefix=folder?folder+"/":"",inside=entries.filter(v=>v.relative.startsWith(prefix));
+  const directories=[...new Set(inside.map(v=>v.relative.slice(prefix.length)).filter(v=>v.includes("/")).map(v=>v.split("/")[0]))];
+  const files=inside.filter(v=>!v.relative.slice(prefix.length).includes("/"));
+  return <div className="export-folder-library">
+    {folder&&<div className="publishing-actions"><button className="secondary" onClick={()=>setFolder(folder.split("/").slice(0,-1).join("/"))}><ArrowLeft size={16}/>Quay lại</button></div>}
+    {library.errors.map(e=><p className="publishing-error" key={e}>{e}</p>)}
+    <div className="publishing-video-grid">
+      {directories.map(name=><button className="publishing-post publishing-video-card publishing-directory-card" key={name} onClick={()=>setFolder(prefix+name)}><span className="publishing-card-cover"><FolderOpen size={48}/></span><span className="publishing-card-info"><strong>{name}</strong><small>Thư mục</small></span></button>)}
+      {files.map(v=>{const p=state.posts.find(p=>p.id===v.postId);return <article className="publishing-video-card" key={v.path}>
+        <button className="folder-video-open" disabled={busy} onClick={()=>p?open(p.id):openFile(v.path)}><span className="publishing-card-cover">{p?.thumbnail?<img src={media(p.thumbnail)} alt="" loading="lazy"/>:<Film size={40}/>}</span><span className="publishing-card-info"><strong title={v.relative.slice(prefix.length)}>{v.relative.slice(prefix.length)}</strong>{p&&<small>{p.title}</small>}</span></button>
+        {!p&&<button className="secondary" disabled={busy} onClick={()=>setMatching(matching===v.path?"":v.path)}>Ghép dự án đã export</button>}{!p&&matching===v.path&&<div className="publishing-card-info folder-video-match">{v.error&&<p role="status">{v.error}</p>}<label>Ghép với lần export<select autoFocus disabled={busy} value="" onChange={e=>e.target.value&&match(v.path,e.target.value)}><option value="">Chọn dự án</option>{state.posts.filter(p=>!p.video&&!p.attempts.some(a=>a.state!=="failed")).map(p=><option key={p.id} value={p.id}>{p.projectName} · {p.id.slice(0,8)} · {new Date(p.createdAt).toLocaleDateString("vi-VN")}</option>)}</select></label>{!state.posts.length&&<p>Xuất draft từ HBG Studio trước để lưu thông tin dự án.</p>}</div>}
+      </article>;})}
+    </div>{!inside.length&&<p>Không tìm thấy video MP4, MOV, WEBM hoặc M4V trong thư mục này.</p>}
+  </div>;
+}
+
 function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPost;accounts:PublishAccount[];api:PublishingApi;reload:()=>Promise<void>;parentBusy:boolean;onBack:()=>void}){
   const [title,setTitle]=useState(post.title),[description,setDescription]=useState(post.description),[caption,setCaption]=useState(post.caption);
   const [platform,setPlatform]=useState<Platform>("youtube"),[accountId,setAccount]=useState(""),[creator,setCreator]=useState<CreatorInfo>(),[privacy,setPrivacy]=useState("");
   const [kids,setKids]=useState(""),[synthetic,setSynthetic]=useState(false),[comment,setComment]=useState(false),[duet,setDuet]=useState(false),[stitch,setStitch]=useState(false),[ownBrand,setOwnBrand]=useState(false),[paidBrand,setPaidBrand]=useState(false),[coverMs,setCoverMs]=useState(0);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[preview,setPreview]=useState(false),[consent,setConsent]=useState(false),[another,setAnother]=useState(false);
   const video=useRef<HTMLVideoElement>(null);
+  const [prependThumbnail,setPrependThumbnail]=useState(true);
+  const useThumbnail=prependThumbnail&&!!post.thumbnail;
   const locked=post.attempts.some(a=>a.state!=="failed");const disabled=busy||parentBusy;
   const account=accounts.find(a=>a.id===accountId);
   useEffect(()=>{
@@ -101,11 +126,11 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
   async function prepare(){
     if(!post.video||!account||!privacy)throw new Error("Chọn video, kênh và quyền riêng tư.");
     if(platform==="youtube"&&!kids)throw new Error("Chọn nội dung có dành cho trẻ em hay không.");
-    if(platform==="tiktok"&&(!creator||post.video.duration>creator.max_video_post_duration_sec))throw new Error("Chưa tải được thông tin TikTok hoặc video dài hơn giới hạn kênh.");
+    if(platform==="tiktok"&&(!creator||post.video.duration+(useThumbnail?TIKTOK_COVER_SECONDS:0)>creator.max_video_post_duration_sec))throw new Error("Chưa tải được thông tin TikTok hoặc video dài hơn giới hạn kênh (tính cả ảnh bìa đầu video).");
     if(!locked)await save();setConsent(false);setPreview(true);
   }
   async function send(){
-    const input:SendPost={postId:post.id,accountId,privacy,consent:true,madeForKids:kids==="yes",synthetic,comment,duet,stitch,ownBrand,paidBrand,coverMs};
+    const input:SendPost={postId:post.id,accountId,privacy,consent:true,madeForKids:kids==="yes",synthetic,comment,duet,stitch,ownBrand,paidBrand,coverMs,prependThumbnail:platform==="tiktok"&&useThumbnail};
     if(!consent)throw new Error("Xác nhận nội dung trước khi đăng.");
     setPreview(false);await api.send(input);
   }
@@ -114,7 +139,7 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
     <button className="secondary publishing-back" disabled={disabled} onClick={()=>run(async()=>{if(!locked)await save();onBack();})}><ArrowLeft size={16}/>Thư viện video</button>
     
     {error&&<p className="publishing-error" role="alert">{error}</p>}
-    <div className="publishing-compose"><aside className="publishing-media">{post.video&&<><video ref={video} controls preload="none" poster={post.thumbnail?media(post.thumbnail):undefined} src={media(post.video.path)} onError={e=>{const error=e.currentTarget.error;setError(error?.code===2?"Không đọc được video để xem trước. Kiểm tra kết nối ổ đĩa và mở lại bài đăng.":"Không xem trước được video này. Hãy kiểm tra file MP4 H.264/AAC.");}}/><p className="publishing-path">{post.video.path.split(/[\\/]/).pop()} · {post.video.duration.toFixed(1)}s</p></>}{!post.video&&<div className="publishing-video-empty"><Film size={32}/><p>Thêm video đã xuất từ CapCut</p></div>}{!locked&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.choose(post.id,"video"))}><Film size={16}/>{post.video?"Đổi video":"Chọn video"}</button>}</aside><div className="publishing-form">
+    <div className="publishing-compose"><aside className="publishing-media">{post.video&&<><video ref={video} controls preload="none" poster={post.thumbnail?media(post.thumbnail):undefined} src={media(post.video.path)} onError={e=>{const error=e.currentTarget.error;setError(error?.code===2?"Không đọc được video để xem trước. Kiểm tra kết nối ổ đĩa và mở lại bài đăng.":"Không xem trước được video này. Hãy kiểm tra file MP4 H.264/AAC.");}}/><p className="publishing-path">{post.video.path.split(/[\\/]/).pop()} · {post.video.duration.toFixed(1)}s</p></>}{!post.video&&<div className="publishing-video-empty"><Film size={32}/><p>Thêm video đã xuất từ CapCut</p></div>}{!locked&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.choose(post.id,"video"))}><Film size={16}/>{post.video?"Đổi video":"Chọn video"}</button>}{!locked&&<section className="publishing-options"><h3>Thumbnail</h3>{post.thumbnail?<img style={{width:"100%",maxHeight:220,objectFit:"contain"}} src={media(post.thumbnail)} alt="Ảnh bìa"/>:<p>Chưa có thumbnail. Tải ảnh lên hoặc dừng video ở khung hình muốn dùng.</p>}<div className="publishing-actions"><button className="secondary" disabled={disabled} onClick={()=>run(()=>api.choose(post.id,"thumbnail"))}>Tải ảnh lên</button><button className="secondary" disabled={disabled||!post.video} onClick={()=>run(()=>api.createThumbnail(post.id,video.current?.currentTime||0))}>Lấy khung hình hiện tại</button></div></section>}</aside><div className="publishing-form">
     <section className="publishing-summary" aria-label="Thông tin xuất bản">
       <div className="publishing-summary-title"><p>Thông tin xuất bản</p><h2>{post.projectName}</h2></div>
       <dl className="publishing-summary-meta"><div><dt>Ngày xuất</dt><dd>{new Date(post.createdAt).toLocaleDateString("vi-VN")}</dd></div><div><dt>Mã bản xuất</dt><dd>{post.id.slice(0,8)}</dd></div><div><dt>Thời lượng</dt><dd>{post.video?`${post.video.duration.toFixed(1)} giây`:"Chưa chọn"}</dd></div></dl>
@@ -131,8 +156,8 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
     </section>
 
     {(!locked||another)&& (preview?<div className="publishing-confirm"><h3>Xác nhận đăng lên {platform==="youtube"?"YouTube":"TikTok"}</h3><p>Kênh: <strong>{creator?.creator_nickname||account?.name}</strong> · {privacyNames[privacy]||privacy}</p>
-      {platform==="youtube"?<><h4>{title}</h4><p className="publishing-copy">{description}</p>{post.thumbnail&&<img src={media(post.thumbnail)} alt="Thumbnail YouTube"/>}<p>Dành cho trẻ em: {kids==="yes"?"Có":"Không"}</p></>:<><p className="publishing-copy">{caption}</p><p>Ảnh bìa: khung hình tại {(coverMs/1000).toFixed(1)}s · Bình luận {comment?"bật":"tắt"} · Duet {duet?"bật":"tắt"} · Stitch {stitch?"bật":"tắt"}</p><p>Quảng bá thương hiệu của bạn: {ownBrand?"Có":"Không"} · Hợp tác trả phí: {paidBrand?"Có":"Không"}</p></>}
-      <p>Nội dung tổng hợp/AI cần khai báo: {synthetic?"Có":"Không"}</p>
+      {platform==="youtube"?<><h4>{title}</h4><p className="publishing-copy">{description}</p>{post.thumbnail&&<img src={media(post.thumbnail)} alt="Thumbnail YouTube"/>}<p>Dành cho trẻ em: {kids==="yes"?"Có":"Không"}</p></>:<><p className="publishing-copy">{caption}</p><p>Ảnh bìa: {useThumbnail?"thumbnail chèn vào 0,5 giây đầu video":"khung hình tại "+(coverMs/1000).toFixed(1)+"s"} · Bình luận {comment?"bật":"tắt"} · Duet {duet?"bật":"tắt"} · Stitch {stitch?"bật":"tắt"}</p><p>Quảng bá thương hiệu của bạn: {ownBrand?"Có":"Không"} · Hợp tác trả phí: {paidBrand?"Có":"Không"}</p></>}
+      <>{platform==="tiktok"&&useThumbnail&&<div className="publishing-thumbnail"><img src={media(post.thumbnail!)} alt="Ảnh bìa sẽ xuất hiện trong 0,5 giây đầu"/><p>Video đăng dài thêm 0,5 giây. Khung xem bên trái là video gốc.</p></div>}</><p>Nội dung tổng hợp/AI cần khai báo: {synthetic?"Có":"Không"}</p>
       <label className="publishing-check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Tôi xác nhận đúng video, đúng kênh, nội dung và quyền sử dụng âm nhạc. {platform==="tiktok"&&"Tôi đồng ý Music Usage Confirmation và Branded Content Policy của TikTok."}</label>
       {platform==="tiktok"&&<div className="publishing-actions"><button className="secondary" onClick={()=>api.openLink("https://www.tiktok.com/legal/page/global/music-usage-confirmation/en")}>Music Usage Confirmation</button><button className="secondary" onClick={()=>api.openLink("https://www.tiktok.com/legal/page/global/bc-policy/en")}>Branded Content Policy</button></div>}
       <div className="publishing-actions"><button className="secondary" disabled={disabled} onClick={()=>setPreview(false)}>Quay lại chỉnh sửa</button><button className="primary" disabled={disabled||!consent} onClick={()=>run(send)}><Upload size={16}/>Đăng ngay</button></div>
@@ -149,8 +174,10 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
         </>:<>
           {creator&&<p>Đăng lên <strong>{creator.creator_nickname} (@{creator.creator_username})</strong> · Tối đa {creator.max_video_post_duration_sec}s</p>}
           <label>Caption TikTok ({caption.length}/2200)<textarea disabled={locked} rows={4} maxLength={2200} value={caption} onChange={e=>setCaption(e.target.value)}/></label>
-          <details className="publishing-options"><summary>Ảnh bìa và tương tác</summary><label>Mốc ảnh bìa trong video (giây)<input type="number" min={0} max={post.video?.duration||0} step={0.1} value={coverMs/1000} onChange={e=>{const ms=Math.max(0,Math.round(Number(e.target.value)*1000));setCoverMs(ms);if(video.current)video.current.currentTime=ms/1000;}}/></label>
-          <p>TikTok dùng khung hình trong video làm bìa; không dùng file thumbnail YouTube.</p>
+          <section className="publishing-options"><h3>Ảnh bìa TikTok</h3><label className="publishing-check"><input type="checkbox" checked={prependThumbnail} onChange={e=>setPrependThumbnail(e.target.checked)}/>Chèn thumbnail vào đầu video TikTok (0,5 giây)</label>
+          {prependThumbnail&&<div className="publishing-thumbnail">{post.thumbnail?<img src={media(post.thumbnail)} alt="Ảnh sẽ chèn vào đầu video TikTok"/>:<p>Chưa có thumbnail. Chọn ảnh để chèn; nếu không chọn, dùng khung hình trong video.</p>}<button className="secondary" disabled={locked} onClick={()=>run(()=>api.choose(post.id,"thumbnail"))}>{post.thumbnail?"Đổi ảnh bìa":"Chọn ảnh bìa"}</button></div>}
+          <p>{useThumbnail?"Tạo bản MP4 riêng: ảnh bìa xuất hiện 0,5 giây, sau đó phát video và âm thanh gốc. File CapCut không bị sửa; YouTube vẫn dùng video gốc.":"Dùng một khung hình có sẵn trong video làm bìa."}</p></section>
+          <details className="publishing-options"><summary>Ảnh bìa và tương tác</summary>{!useThumbnail&&<label>Mốc ảnh bìa trong video (giây)<input type="number" min={0} max={post.video?.duration||0} step={0.1} value={coverMs/1000} onChange={e=>{const ms=Math.max(0,Math.round(Number(e.target.value)*1000));setCoverMs(ms);if(video.current)video.current.currentTime=ms/1000;}}/></label>}
           <div className="publishing-checks">{([["Bình luận",comment,setComment,creator?.comment_disabled],["Duet",duet,setDuet,creator?.duet_disabled],["Stitch",stitch,setStitch,creator?.stitch_disabled]] as const).map(([label,value,set,restricted])=><label className="publishing-check" key={label}><input type="checkbox" checked={value} disabled={!creator||restricted} onChange={e=>set(e.target.checked)}/>{label}{restricted?" (tài khoản đã tắt)":""}</label>)}</div>
           </details><label className="publishing-check"><input type="checkbox" checked={ownBrand} onChange={e=>setOwnBrand(e.target.checked)}/>Quảng bá thương hiệu của bạn</label><label className="publishing-check"><input type="checkbox" checked={paidBrand} onChange={e=>setPaidBrand(e.target.checked)}/>Hợp tác trả phí với thương hiệu khác</label>
         </>}
