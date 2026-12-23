@@ -1412,7 +1412,7 @@ app
     handle("publishing:creator",id=>publishing.creator(id));
     handle("publishing:send",input=>publishing.send(input));
     handle("publishing:refresh",(post,attempt)=>publishing.refresh(post,attempt));
-    const reports = feedbackEndpoint(process.env.HBG_FEEDBACK_URL || appInfo.hbgFeedbackEndpoint || "");
+    const reports = feedbackEndpoint(process.env.HBG_FEEDBACK_URL || appInfo.hbgFeedbackEndpoint || "http://127.0.0.1:8787");
     const reportCode = process.env.HBG_FEEDBACK_CODE?.trim() || "";
     handle("feedback:status", () => ({ available: !!reports, needsCode: !reportCode, version: appInfo.version }));
     handle("feedback:submit", draft => sendFeedback(draft, reports, reportCode, appInfo.version));
