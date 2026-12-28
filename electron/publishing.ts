@@ -218,27 +218,55 @@ export class Publishing {
     if(!id||!/^[\w-]+$/.test(id))throw new Error("Chưa nhận được mã video YouTube.");
     a.remoteId=id;a.url="https://www.youtube.com/watch?v="+id;a.state="processing";a.progress=100;a.message="Đã tải; YouTube đang xử lý. Kiểm tra trạng thái để hoàn tất thumbnail.";a.thumbnailState=p.thumbnail?"pending":undefined;delete a.session;await this.save();
   }
+  private async recoverYoutube(p:Post,a:Attempt){
+    const channel=a.accountId.slice("youtube:".length);
+    const headers={Authorization:"Bearer "+await this.auth.token(a.accountId)};
+    const get=async (query:string)=>responseJson(await request("https://www.googleapis.com/youtube/v3/"+query,{headers}),"Kiểm tra YouTube");
+    const channels=await get("channels?part=contentDetails&id="+encodeURIComponent(channel));
+    const uploads=channels.items?.find((item:any)=>item.id===channel)?.contentDetails?.relatedPlaylists?.uploads;
+    if(!uploads)throw new Error("Không đọc được danh sách video của kênh YouTube.");
+    const playlist=await get("playlistItems?part=contentDetails&maxResults=50&playlistId="+encodeURIComponent(uploads));
+    const ids=playlist.items.map((item:any)=>item.contentDetails.videoId);
+    if(!ids.length)return;
+    const videos=await get("videos?part=snippet,fileDetails&id="+encodeURIComponent(ids.join(",")));
+    const matches=videos.items.filter((v:any)=>v.snippet?.channelId===channel&&v.snippet.title===p.title&&
+      p.video&&Number(v.fileDetails?.fileSize)===p.video.size&&
+      Math.abs(Date.parse(v.snippet.publishedAt)-Date.parse(a.createdAt))<=15*60*1000);
+    if(matches.length!==1)return;
+    const id=matches[0].id;
+    if(this.posts.some(post=>post.attempts.some(other=>other.platform==="youtube"&&other.remoteId===id)))return;
+    await this.youtubeComplete(p,a,id);
+  }
   async refresh(postId:unknown,attemptId:unknown){
     await this.init();if(this.busy)throw new Error("Đang tải video. Đợi hoàn tất.");const p=this.post(postId),a=p.attempts.find(a=>a.id===idSchema.parse(attemptId));if(!a)throw new Error("Không tìm thấy lượt đăng.");
     this.busy=true;
     try{
       if(a.platform==="youtube"){
-        if(a.session){
-          await this.unchanged(p);
+        if(!a.remoteId&&a.state==="unknown")await this.recoverYoutube(p,a);
+        if(a.session&&!a.remoteId){
           const res=await request(this.sessionUrl(safeStorage.decryptString(Buffer.from(a.session,"base64"))),{method:"PUT",headers:{Authorization:"Bearer "+await this.auth.token(a.accountId),"Content-Length":"0","Content-Range":"bytes */"+p.video!.size}});
-          if(res.status===308){const match=/bytes=0-(\d+)/.exec(res.headers.get("range")||"");await this.youtubeUpload(p,a,match?Number(match[1])+1:0);}
-          else if(res.status===404||res.status===410){a.state="unknown";a.message="Phiên tải hết hạn. Kiểm tra YouTube Studio; không tự đăng lại để tránh trùng.";}
+          if(res.status===308){
+            const range=res.headers.get("range");
+            const match=/^bytes=0-(\d+)$/.exec(range||"");
+            const offset=match?Number(match[1])+1:0;
+            if((range&&!match)||offset>=p.video!.size)throw new Error("YouTube chưa xác nhận mã video. Kiểm tra lại sau.");
+            await this.unchanged(p);
+            await this.youtubeUpload(p,a,offset);
+            return;
+          }
+          else if(res.status===404||res.status===410){delete a.session;a.state="unknown";}
           else await this.youtubeComplete(p,a,(await responseJson(res)).id);
-        }else if(a.remoteId){
+        }
+        if(a.remoteId){
           const data=await responseJson(await request("https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails&id="+encodeURIComponent(a.remoteId),{headers:{Authorization:"Bearer "+await this.auth.token(a.accountId)}}));
           const status=data.items?.[0]?.status?.uploadStatus;
           a.state=status==="processed"?"published":["failed","rejected","deleted"].includes(status)?"failed":"processing";
-          a.message=status==="processed"?"YouTube đã xử lý xong; áp dụng quyền riêng tư bạn đã chọn.":"YouTube: "+(status||"chưa xác nhận");
+          a.message=status==="processed"?"YouTube đã xử lý xong.":status==="uploaded"?"YouTube đã nhận video và đang xử lý.":"YouTube: "+(status||"chưa xác nhận");
           if(data.items?.[0]?.processingDetails?.processingStatus==="succeeded"&&p.thumbnail&&a.thumbnailState!=="applied"){
             try{await responseJson(await request("https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId="+encodeURIComponent(a.remoteId),{method:"POST",headers:{Authorization:"Bearer "+await this.auth.token(a.accountId),"Content-Type":/\.png$/i.test(p.thumbnail)?"image/png":"image/jpeg"},body:await fs.readFile(p.thumbnail)}));a.thumbnailState="applied";}
             catch{a.thumbnailState="failed";a.message="Video đã tải. Chưa đặt được thumbnail; bấm kiểm tra để thử lại hoặc chỉnh trong YouTube Studio.";}
           }
-        }else a.message="Chưa có mã video. Kiểm tra YouTube Studio trước khi tạo bài mới.";
+        }else a.message="Chưa xác minh được video trong 50 lượt tải gần nhất. Kiểm tra YouTube Studio rồi thử lại.";
       }else if(a.remoteId){
         const data=await this.tt(a.accountId,"status/fetch",{publish_id:a.remoteId});
         if(data.status==="PROCESSING_UPLOAD"&&a.session&&Number.isSafeInteger(data.uploaded_bytes)&&data.uploaded_bytes<(a.uploadVideo||p.video!).size){await this.tiktokUpload(p,a,data.uploaded_bytes);}

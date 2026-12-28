@@ -25,7 +25,13 @@ export async function responseJson(response:Response,stage="API"){
   return data;
 }
 export function request(url:string,init:RequestInit={}){
-  return fetch(url,{...init,redirect:"error",signal:AbortSignal.timeout(120000)}).catch(()=>{throw new Error("Không nhận được phản hồi API. Kiểm tra trạng thái trước khi gửi lại.");});
+  // YouTube uses 308 as an upload progress response. Never follow redirects.
+  const upload=init.method==="PUT"&&new URL(url).hostname.endsWith(".googleapis.com");
+  return fetch(url,{...init,redirect:upload?"manual":"error",signal:AbortSignal.timeout(120000)}).catch((error)=>{
+    const code=error?.cause?.code;
+    const detail=error?.name==="TimeoutError"?"Hết thời gian chờ":typeof code==="string"&&/^(?:E[A-Z0-9_]+|UND_ERR_[A-Z_]+)$/.test(code)?code:"";
+    throw new Error("Không nhận được phản hồi API"+(detail?" ("+detail+")":"")+". Kiểm tra trạng thái trước khi gửi lại.");
+  });
 }
 type Config={clientKey:string;clientSecret:string};
 interface Account extends PublishAccount {access:string;refresh:string;expires:number;config:Config}

@@ -2037,6 +2037,7 @@ body:has(.scene-dialog[open]) { overflow:hidden; }
 .publishing-copy { white-space:pre-wrap; overflow-wrap:anywhere; }
 .publishing-confirm { border:1px solid #9db4e1; border-radius:10px; background:#f4f7ff; padding:20px; }
 .publishing-error { padding:14px 18px; background:#fff2ef; color:#9d3020; border:1px solid #edc5bd; border-radius:8px; overflow-wrap:anywhere; }
+.publishing-editor > .publishing-error { margin:20px 0 28px; }
 .publishing-attempt { border-top:1px solid #d5dfed; padding:16px 0; }
 .publishing-empty { text-align:center; padding:60px 30px; }
 @media(max-width:1100px) { .publishing-layout,.publishing-config { grid-template-columns:1fr; } }

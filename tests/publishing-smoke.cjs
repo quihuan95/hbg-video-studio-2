@@ -11,16 +11,22 @@ app.setPath('userData',path.join(work,'user-data'));
 const {Publishing}=require('../dist-electron/electron/publishing');
 const {createProject}=require('../dist-electron/shared/types');
 const {PublishingAuth,responseJson}=require('../dist-electron/electron/publishing-auth');
+let recovery;
 let phase='youtube',calls=[],interrupted=false;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
 global.fetch=async(url,options={})=>{
   url=String(url);calls.push({url,options});
   if(url==='https://oauth2.googleapis.com/token')return json({access_token:'fixture-access',refresh_token:'fixture-refresh',expires_in:3600,scope:'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly'});
   if(url==='https://open.tiktokapis.com/v2/oauth/token/')return json({access_token:'fixture-access',refresh_token:'fixture-refresh',expires_in:3600,scope:'user.info.basic,video.publish'});
-  if(url.includes('/channels?'))return json({items:[{id:'fixture',snippet:{title:'Fixture youtube'}}]});
+  if(url.includes('/channels?'))return json({items:[{id:'fixture',snippet:{title:'Fixture youtube'},contentDetails:{relatedPlaylists:{uploads:'uploads'}}}]});
+  if(url.includes('/playlistItems?'))return json({items:phase==='recover'?[{contentDetails:{videoId:'recovered'}}]:[]});
+  if(url.includes('/videos?part=snippet,fileDetails'))return json({items:[{id:'recovered',snippet:{channelId:'fixture',title:recovery.title,publishedAt:recovery.attempts[0].createdAt},fileDetails:{fileSize:String(recovery.video.size)}}]});
   if(url.includes('/user/info/'))return json({data:{user:{open_id:'fixture',display_name:'Fixture tiktok'}},error:{code:'ok'}});
   if(url.includes('/videos?uploadType=resumable'))return new Response(null,{status:200,headers:{location:'https://www.googleapis.com/upload/session-fixture'}});
   if(url.includes('/upload/session-fixture')){
+    assert.equal(options.redirect,'manual');
+    if(phase==='partial'&&options.headers['Content-Range'].startsWith('bytes 0-'))return new Response(null,{status:308,headers:{range:'bytes=0-999'}});
+    if(phase==='expired')return new Response(null,{status:410});
     if(phase==='interrupt'&&!interrupted){interrupted=true;throw new Error('simulated lost response');}
     if(options.headers['Content-Range'].startsWith('bytes */'))return json({id:'youtube_fixture'});
     return json({id:'youtube_fixture'});
@@ -75,7 +81,8 @@ app.whenReady().then(async()=>{
   dialog.showOpenDialog=async()=>({canceled:false,filePaths:[video]});
   const id=state.posts[1].id;await store.choose(id,'video');
   const input={postId:id,accountId:'youtube:fixture',privacy:'private',consent:true,madeForKids:false,synthetic:false,comment:false,duet:false,stitch:false,ownBrand:false,paidBrand:false,coverMs:0};
-  await store.send(input);state=await store.list();let item=state.posts.find(p=>p.id===id),a=item.attempts[0];
+  phase='partial';await store.send(input);state=await store.list();let item=state.posts.find(p=>p.id===id),a=item.attempts[0];
+  assert.ok(calls.some(c=>c.options.headers?.['Content-Range']==='bytes 1000-12344/12345'));
   assert.equal(a.state,'processing');assert.equal(a.remoteId,'youtube_fixture');assert.equal(a.thumbnailState,'pending');assert.ok(!calls.some(c=>c.url.includes('/thumbnails/set')));
   await assert.rejects(store.send(input),/trùng/);await assert.rejects(store.edit(id,{title:'Changed',description:'',caption:''}),/phiên bản/);
   await store.refresh(id,a.id);item=(await store.list()).posts.find(p=>p.id===id);assert.equal(item.attempts[0].state,'published');assert.equal(item.attempts[0].thumbnailState,'applied');
@@ -86,7 +93,15 @@ app.whenReady().then(async()=>{
   await fs.writeFile(video,Buffer.alloc(12346,2));await assert.rejects(store.send({...input,postId:second}),/thay đổi/);
   await store.choose(second,'video');phase='interrupt';await assert.rejects(store.send({...input,postId:second}),/phản hồi/);
   store=new Publishing(dir,p=>p,probe);item=(await store.list()).posts.find(p=>p.id===second);assert.equal(item.attempts[0].state,'unknown');assert.ok(!('session' in item.attempts[0]));
-  const before=calls.filter(c=>c.url.includes('/videos?uploadType=resumable')).length;await store.refresh(second,item.attempts[0].id);assert.equal(calls.filter(c=>c.url.includes('/videos?uploadType=resumable')).length,before);assert.equal((await store.list()).posts.find(p=>p.id===second).attempts[0].state,'processing');
+  const before=calls.filter(c=>c.url.includes('/videos?uploadType=resumable')).length;
+  phase='expired';await store.refresh(second,item.attempts[0].id);
+  recovery=(await store.list()).posts.find(p=>p.id===second);
+  assert.equal(recovery.attempts[0].state,'unknown');
+  phase='recover';await store.refresh(second,item.attempts[0].id);
+  const recovered=(await store.list()).posts.find(p=>p.id===second).attempts[0];
+  assert.equal(recovered.remoteId,'recovered');assert.equal(recovered.state,'published');
+  assert.equal(calls.filter(c=>c.url.includes('/videos?uploadType=resumable')).length,before);
+  phase='youtube';
   // Verify the production React menu mounts, without live IPC or connected accounts.
   const win=new BrowserWindow({show:false,webPreferences:{contextIsolation:true,nodeIntegration:false}});
   await win.loadFile(path.join(root,'dist','index.html'));
@@ -124,7 +139,7 @@ app.whenReady().then(async()=>{
   await ui.webContents.executeJavaScript(`new Promise(resolve=>setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Đăng video').click();setTimeout(()=>{document.querySelector('.publishing-post')?.click();setTimeout(resolve,200);},200);},200))`);
   // Sent posts show their result first; opening another channel retains captured content.
   await ui.webContents.executeJavaScript(`new Promise(resolve=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Đăng lên kênh khác')?.click();setTimeout(resolve,100);})`);
-  assert.equal(await ui.webContents.executeJavaScript(`!!document.querySelector('.publishing-editor') && [...document.querySelectorAll('textarea')].some(t=>t.value==='Snapshot description')`),true);
+  assert.equal(await ui.webContents.executeJavaScript(`!!document.querySelector('.publishing-editor') && !!document.querySelector('option[value="tiktok:fixture"]') && !document.querySelector('option[value="youtube:fixture"]')`),true);
   assert.equal(await ui.webContents.executeJavaScript(`document.querySelector('.publishing-library')===null`),true);
   await new Promise(resolve=>setTimeout(resolve,500));
   await fs.writeFile(path.join(work,'publishing-ui.png'),(await ui.webContents.capturePage()).toPNG());

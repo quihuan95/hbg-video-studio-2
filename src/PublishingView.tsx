@@ -115,16 +115,19 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
   const [prependThumbnail,setPrependThumbnail]=useState(true);
   const useThumbnail=prependThumbnail&&!!post.thumbnail;
   const locked=post.attempts.some(a=>a.state!=="failed");const disabled=busy||parentBusy;
+  const available=accounts.filter(channel=>!post.attempts.some(a=>a.accountId===channel.id&&a.state!=="failed"));
   const account=accounts.find(a=>a.id===accountId);
   useEffect(()=>{
     let cancelled=false;setCreator(undefined);setPrivacy("");setComment(false);setDuet(false);setStitch(false);setPreview(false);setConsent(false);
     if(account?.platform==="tiktok")api.creator(account.id).then(data=>{if(!cancelled)setCreator(data);}).catch(e=>{if(!cancelled)setError(e.message);});
     return ()=>{cancelled=true;};
   },[accountId]);
-  async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message);setPreview(false);}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
+  async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,""));setPreview(false);}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
   const save=()=>api.edit(post.id,{title,description,caption});
   async function prepare(){
-    if(!post.video||!account||!privacy)throw new Error("Chọn video, kênh và quyền riêng tư.");
+    if(!post.video)throw new Error("Chưa chọn video để đăng.");
+    if(!account)throw new Error("Chưa chọn kênh đăng.");
+    if(!privacy)throw new Error("Chưa chọn Quyền riêng tư ở bên dưới biểu mẫu.");
     if(platform==="youtube"&&!kids)throw new Error("Chọn nội dung có dành cho trẻ em hay không.");
     if(platform==="tiktok"&&(!creator||post.video.duration+(useThumbnail?TIKTOK_COVER_SECONDS:0)>creator.max_video_post_duration_sec))throw new Error("Chưa tải được thông tin TikTok hoặc video dài hơn giới hạn kênh (tính cả ảnh bìa đầu video).");
     if(!locked)await save();setConsent(false);setPreview(true);
@@ -148,10 +151,12 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
       <h3>Kênh đã đăng</h3>
       {post.attempts.map(a=><div className={"publishing-result result-"+a.state} key={a.id}>
         <div className="publishing-result-heading"><strong>{a.platform==="youtube"?"YouTube":"TikTok"} · {a.accountName}</strong><span>{states[a.state]}</span></div>
-        {a.state==="published"?<p>Video đã đăng thành công.</p>:<><progress max={100} value={a.progress}/><p>{a.state==="processing"?"Đã tải xong. TikTok/nền tảng đang xử lý video.":a.message||`${a.progress}% đã tải`}</p></>}
+        {a.state==="uploading"&&<progress max={100} value={a.progress}/>}
+        <p>{a.message||(a.state==="published"?"Video đã đăng thành công.":(a.progress+"% đã tải"))}</p>
+        {a.platform==="youtube"&&a.state==="unknown"&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.openLink("https://studio.youtube.com/channel/"+encodeURIComponent(a.accountId.slice(8))+"/videos"))}>Mở YouTube Studio</button>}
         <div className="publishing-actions">{a.state!=="published"&&a.state!=="failed"&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.refresh(post.id,a.id))}>{a.state==="processing"?"Cập nhật trạng thái":"Kiểm tra lượt tải"}</button>}{a.url&&<button className="secondary" onClick={()=>run(()=>api.openLink(a.url!))}>Mở bài đăng</button>}</div>
       </div>)}
-      {locked&&!another&&<div className="publishing-summary-action"><button className="primary" disabled={disabled} onClick={()=>setAnother(true)}><Upload size={16}/>Đăng lên kênh khác</button></div>}
+      {locked&&!another&&available.length>0&&<div className="publishing-summary-action"><button className="primary" disabled={disabled} onClick={()=>{setAccount("");setPlatform(available[0].platform);setAnother(true);}}><Upload size={16}/>Đăng lên kênh khác</button></div>}
     </section>}
     </section>
 
@@ -165,7 +170,7 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
       <fieldset disabled={disabled}>
         <div className="publishing-fields-row">
         <label>Nền tảng<select value={platform} onChange={e=>{setPlatform(e.target.value as Platform);setAccount("");setPreview(false);}}><option value="youtube">YouTube</option><option value="tiktok">TikTok</option></select></label>
-        <label>Kênh<select value={accountId} onChange={e=>setAccount(e.target.value)}><option value="">Chọn kênh đã kết nối</option>{accounts.filter(a=>a.platform===platform).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></div>
+        <label>Kênh<select value={accountId} onChange={e=>setAccount(e.target.value)}><option value="">Chọn kênh đã kết nối</option>{available.filter(a=>a.platform===platform).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></div>
         {platform==="youtube"?<>
           <label>Tiêu đề ({title.length}/100)<input disabled={locked} maxLength={100} value={title} onChange={e=>setTitle(e.target.value)}/></label>
           <label>Mô tả<textarea disabled={locked} rows={4} maxLength={5000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
