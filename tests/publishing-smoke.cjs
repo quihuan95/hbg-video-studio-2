@@ -128,18 +128,18 @@ app.whenReady().then(async()=>{
   }
   shell.openExternal=realOpen;assert.equal(auth.publicState().accounts.length,2);
   // Mount the complete publishing screen with an isolated preload and fixture IPC.
+  ipcMain.handle('publishing-test:creator',(_,id)=>store.creator(id));
   ipcMain.handle('publishing-test:list',()=>store.list());
   const preload=path.join(work,'ui-preload.cjs');
   await fs.writeFile(preload,`const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('studio',{
     brandDefaults:async()=>({}),sceneCatalog:async()=>({rows:[],groups:[]}),load:async()=>[],settings:async()=>({}),onProgress:()=>()=>{},
-    publishing:{list:()=>ipcRenderer.invoke('publishing-test:list')}
+    publishing:{creator:id=>ipcRenderer.invoke('publishing-test:creator',id),list:()=>ipcRenderer.invoke('publishing-test:list')}
   });`);
   const ui=new BrowserWindow({show:false,width:1540,height:980,webPreferences:{contextIsolation:true,nodeIntegration:false,preload,offscreen:true,backgroundThrottling:false}});
   await ui.loadFile(path.join(root,'dist','index.html'));
   await ui.webContents.executeJavaScript(`new Promise(resolve=>setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Đăng video').click();setTimeout(()=>{document.querySelector('.publishing-post')?.click();setTimeout(resolve,200);},200);},200))`);
-  // Sent posts show their result first; opening another channel retains captured content.
-  await ui.webContents.executeJavaScript(`new Promise(resolve=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Đăng lên kênh khác')?.click();setTimeout(resolve,100);})`);
-  assert.equal(await ui.webContents.executeJavaScript(`!!document.querySelector('.publishing-editor') && !!document.querySelector('option[value="tiktok:fixture"]') && !document.querySelector('option[value="youtube:fixture"]')`),true);
+  // The only remaining channel is selected automatically.
+  assert.equal(await ui.webContents.executeJavaScript(`!!document.querySelector('.publishing-editor') && document.querySelector('.publishing-editor fieldset').textContent.includes('TikTok · Fixture tiktok') && !document.querySelector('.publishing-editor fieldset').textContent.includes('YouTube · Fixture youtube')`),true);
   assert.equal(await ui.webContents.executeJavaScript(`document.querySelector('.publishing-library')===null`),true);
   await new Promise(resolve=>setTimeout(resolve,500));
   await fs.writeFile(path.join(work,'publishing-ui.png'),(await ui.webContents.capturePage()).toPNG());

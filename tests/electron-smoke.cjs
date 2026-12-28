@@ -722,29 +722,26 @@ app.on("browser-window-created", (_event, window) => {
         await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(request)});el.dispatchEvent(new Event('input',{bubbles:true}));}`);
         await clickText(".brief-chat button","Gửi yêu cầu");
         await waitFor("document.querySelectorAll('.brief-log p').length==="+(2*i+2));
+        await waitFor("document.querySelector('.brief-proposal')?.textContent.includes('"+(i?"Hậu trường":"Gala")+"') && !document.querySelector('.brief-request').disabled");
+        assert.ok(await ui("!document.querySelector('.brief-proposal button')"));
+        const assembled=(await call("load")).find(p=>p.planChat?.turns.length===i+1);
+        assert.equal(assembled.beats[0].planSegment,i?"Hậu trường":"Gala");
+        assert.equal(assembled.planChat.proposal,undefined);
       }
 
-      const pendingChat={...coded,planChat:{turns:[{request:"Làm video Gala",reply:"Đã lập 1 phân đoạn."}],proposal:{ratio:"9:16",duration:5,rows:coded.scenePlan}}};
-      await assert.rejects(call("discussPlan",pendingChat,"https://docs.google.com/document/d/ExampleDoc13/edit"),/Chưa gọi AI/);
-      const last=(await call("load")).find(p=>p.planChat?.turns.length===2);
-      if(last)assert.deepEqual(await call("discussPlan",last,"Sửa tên thành Hậu trường"),last.planChat);
       assert.equal(chatCalls,2);
       await ui(`{const el=document.querySelector('.brief-request');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,"Bạn thấy mở đầu thế nào?");el.dispatchEvent(new Event('input',{bubbles:true}));}`);
       await clickText(".brief-chat button","Gửi yêu cầu");
       await waitFor("document.querySelector('.brief-log').textContent.includes('Mình thích mở bằng cảnh lên đèn.')");
       assert.ok(await ui("document.querySelector('.brief-proposal').textContent.includes('Hậu trường')"));
-      console.log("PASS: conversational follow-up keeps the draft and uses both sides of history");
-      await clickText(".brief-proposal button","Dùng bản này");
-      await waitFor("document.querySelector('.beat-editor .scene-player button')");
-      assert.ok(await ui("document.querySelector('.beat-editor').textContent.includes('Hậu trường')"));
-      await waitFor("document.querySelector('.caption-field textarea')?.value==='Hello HBG'");
-      assert.equal(captionCalls,1);
-      console.log("PASS: automatic subtitle translation on script approval");
+      assert.equal(captionCalls,0);
+      console.log("PASS: automatic scene assembly and revisions, chat-only follow-up keeps the timeline");
       const fromStock=(await call("load")).find(p=>p.planChat?.turns.length===3);
       const savedRules=fs.readFileSync(path.join(app.getPath("userData"),"planning-skills","projects",fromStock.id,"SKILL.md"),"utf8");
       assert.ok(savedRules.includes("Gala cuối năm"));
       assert.ok(!savedRules.includes("Không gửi nội dung này"));
       assert.ok(!fs.readFileSync(rulesFile,"utf8").includes("Gala cuối năm"));
+      assert.equal(fromStock.beats[0].planSegment,"Hậu trường");
       assert.equal(fromStock.briefDocuments[0].text,"Làm video Gala");
       await ui("document.querySelector('.sidebar-projects button').click()");
       await waitFor("document.querySelector('.brief-request') && !document.querySelector('.project-doc')");
@@ -798,7 +795,7 @@ app.on("browser-window-created", (_event, window) => {
       const wider=await call("preparePlaceholders",{...restored,ratio:"16:9"});
       assert.equal(imageFor(wider).width,1280);
       assert.equal(wider.assets.filter(a=>a.placeholder).length,1);
-      assert.equal(captionCalls,1);
+      assert.equal(captionCalls,0);
       console.log("PASS: global placeholders on plan, cache refill, missing asset and ratio change");
       const partial=await call("translateCaptions",{...built,
         beats:[{...built.beats[0],id:"first",voice:"Giữ nguyên",caption:"Manual"},built.beats[0]],

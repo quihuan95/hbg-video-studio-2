@@ -379,6 +379,10 @@ function App() {
     return {project:p,request:source.text};
   }
 
+  function chatHistory(result:NonNullable<Project["planChat"]>){
+    const {turns,proposal,footageMode,memoryKey}=result;
+    return {turns,proposal,footageMode,memoryKey};
+  }
   function discuss(reference?:string, pasted?:string){
     const request=(pasted ?? project.briefDraft)?.trim();
     if(!request)return;
@@ -388,27 +392,41 @@ function App() {
       setProject(input);
       const prepared=await prepareInputs(input,request,setProject);
       let p=prepared.project;
-      if (wantsFootage(prepared.request) && p.assets.some(a=>!a.error&&!a.placeholder)) {
+      const newSheet=!!p.planChat?.proposal && p.planChat.proposal!==project.planChat?.proposal;
+      const needsAnalysis=wantsFootage(prepared.request) && p.assets.some(a=>!a.error&&!a.placeholder);
+      if (needsAnalysis) {
         setTab(1);
         p=await api!.analyze(p);
         setProject(p);
         setTab(0);
       }
       const prompt=prepared.request || (!p.planChat?.proposal && p.briefDocuments?.length ? "Lập đề xuất kịch bản và các phân đoạn dựa trên tài liệu vừa nhập." : "");
-      const planChat=prompt ? await api!.discussPlan(p,prompt,reference) : p.planChat;
+      const result=prompt ? await api!.discussPlan(p,prompt,reference) : undefined;
+      const planChat=result ? chatHistory(result) : p.planChat;
       const next={...p,planChat,briefDraft:""};
       await api!.save(next);
       setProject(next);
-      if(!prompt)setNotice("Đã đọc nguồn. Kiểm tra kịch bản và chọn phương thức xuất ở Thiết lập.");
+      if(planChat?.proposal && (result?.intent==="plan" || newSheet)){
+        await assemble(next,needsAnalysis);
+      }else if(!prompt)setNotice("Đã đọc nguồn.");
     });
   }
-  function useProposal(){
-    const proposal=project.planChat?.proposal;
+  async function assemble(input:Project,analyzed=false){
+    const proposal=input.planChat?.proposal;
     if(!proposal)return;
-    if((project.beats.length || project.scenePlan?.length) && !window.confirm("Thay kế hoạch và cảnh hiện tại bằng đề xuất này? Lời đọc đã tạo và bản dựng hiện tại sẽ được tách khỏi dự án. Các file đã xuất vẫn được giữ."))return;
-    void generate({...project,duration:proposal.duration,ratio:proposal.ratio,scenePlan:proposal.rows,
-      beats:[],voicePath:undefined,voiceDurationMs:undefined,voiceSignature:undefined,captionCues:undefined,englishSubtitles:undefined,output:undefined,outputNotice:undefined,
-      planChat:proposal.picks?project.planChat:{turns:project.planChat!.turns}});
+    let next:Project={...input,duration:proposal.duration,ratio:proposal.ratio,scenePlan:proposal.rows,
+      beats:[],voicePath:undefined,voiceDurationMs:undefined,voiceSignature:undefined,captionCues:undefined,
+      englishSubtitles:undefined,output:undefined,outputNotice:undefined,useFootagePlaceholders:true,
+      planChat:proposal.picks?input.planChat:{turns:input.planChat?.turns??[]}};
+    if(!analyzed && next.assets.some(a=>!a.error&&!a.placeholder)){
+      setNotice("Đang phân tích footage…");
+      next=await api!.analyze(next,false);
+    }
+    setNotice("Đang lắp phân cảnh…");
+    const built=await api!.applyPlan(next);
+    setProject(built);
+    setProjects(previous=>[built,...previous.filter(item=>item.id!==built.id)]);
+    setNotice("Đã lắp "+built.beats.length+" cảnh. Bạn có thể chỉnh tiếp trong chat.");
   }
   async function generate(input = project, exportReviewed = false) {
     await run(async () => {
@@ -433,22 +451,20 @@ function App() {
         p={...p,assets,inactiveAssets,briefDocuments,importedLinks,projectSourcesOnly,allowStockFallback,
           briefDraft:prepared.request,planChat:input===project?prepared.project.planChat:p.planChat};
       }
-      if (!p.beats.length) {
-        if (!p.scenePlan?.length && !p.scriptInput?.trim()) {
-          if (!p.planChat?.proposal) {
-            const brief = p.briefDraft?.trim() || p.title.trim();
-            if (!brief) { backToChat(); throw new Error("Nhập brief hoặc lời Việt để bắt đầu dựng video."); }
-            setNotice("Đang lên kịch bản…");
-            const planChat = await api!.discussPlan(p,brief);
-            keep({...p,planChat,briefDraft:""});
-            await api!.save(p);
-            setTab(0);
-            if(planChat.proposal)setNotice("Kiểm tra phân đoạn rồi bấm Duyệt và dựng tự động.");
-            return;
-          }
-          const proposal = p.planChat!.proposal!;
-          p = {...p,scenePlan:proposal.rows,duration:proposal.duration,ratio:proposal.ratio};
-        }
+      if (!p.beats.length && !p.scenePlan?.length && !p.scriptInput?.trim() && !p.planChat?.proposal) {
+        const brief = p.briefDraft?.trim() || p.title.trim();
+        if (!brief) { backToChat(); throw new Error("Nhập brief hoặc lời Việt để bắt đầu dựng video."); }
+        setNotice("Đang lên kịch bản…");
+        const result = await api!.discussPlan(p,brief);
+        const planChat=chatHistory(result);
+        keep({...p,planChat,briefDraft:""});
+        await api!.save(p);
+        setTab(0);
+        if(result.intent!=="plan")return;
+      }
+      if(!exportReviewed && p.planChat?.proposal){
+        await assemble(p);
+        return;
       }
       if(toCapCut && !await api!.capCutRoot(true)) {
         setTab(0);
@@ -782,15 +798,15 @@ function App() {
                       <>
                         <section className="card">
                           <PlanChatPanel key={project.id} project={project} projects={projects}
-                            change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss} apply={useProposal}/>
+                            change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss}/>
                             <div className="missing-footage-actions">
                               <button type="button" className="secondary" onClick={()=>run(async()=>{
                                 const assets=await api!.importFootage();
                                 if(assets.length)update({...addSources(project,assets),projectSourcesOnly:true,allowStockFallback:false});
                               })}><FolderOpen size={16}/>Thêm thư mục footage</button>
-                              {!project.planChat?.proposal && <button type="button" className="primary" disabled={busy || backendBusy} onClick={()=>generate()}>
-                                <Sparkles size={16}/>{project.beats.length?"Tiếp tục dựng":"Bắt đầu dựng"}
-                              </button>}
+                              <button type="button" className="primary" disabled={busy || backendBusy} onClick={()=>generate()}>
+                                <Sparkles size={16}/>{project.planChat?.proposal?"Lắp cảnh":project.beats.length?"Xuất "+(project.exportMode==="mp4"?"MP4":"CapCut"):"Bắt đầu dựng"}
+                              </button>
                             </div>
                           {project.sceneGuide && !project.scenePlan?.length && <>                          <label>Phân cảnh cần tìm (mỗi dòng một loại)
                             <textarea rows={4} maxLength={4000} disabled={busy} value={project.sceneGuide || ""} onChange={e => update({sceneGuide: e.target.value})} placeholder={"Setup sân khấu: kỹ thuật viên lắp đèn, kéo dây hoặc thử mic trước giờ diễn\nDiễn giả trình bày\nVận hành thiết bị: thao tác trên bàn điều khiển"} />

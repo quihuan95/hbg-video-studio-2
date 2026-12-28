@@ -1854,7 +1854,7 @@ app
         }
         const plan=parsePlan(p,request,answer,sceneLibrary);
         if(adapt)plan.footageMode=true;
-        if(answer.intent==="chat")return chatSchema.parse({...plan,memoryKey:key()});
+        if(answer.intent==="chat")return {...chatSchema.parse({...plan,memoryKey:key()}),intent:"chat"};
         if(footage && options && plan.proposal){
           const refs=plan.proposal.rows.map((_,i)=>{
             const num=answer.rows[i].shot;
@@ -1871,7 +1871,7 @@ app
           }
         }
         p.projectNotes=(await memory.commit(answer.projectRules))||undefined;
-        return chatSchema.parse({...plan,memoryKey:key()});
+        return {...chatSchema.parse({...plan,memoryKey:key()}),intent:"plan"};
       } finally {controller=undefined;}
     });
     handle("scene-review:propose", async (raw,id,request) => {

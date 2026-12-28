@@ -201,7 +201,7 @@ export interface StudioApi {
   syncSettings(link:string):Promise<SettingsStatus>;
   importSettings(): Promise<SettingsStatus | undefined>;
   analyze(project: Project, persist?: boolean): Promise<Project>;
-  discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat>;
+  discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat & {intent?:"chat"|"plan"}>;
   applyPlan(project: Project): Promise<Project>;
   translateCaptions(project: Project, indices?: number[]): Promise<Project>;
   preparePlaceholders(project: Project): Promise<Project>;

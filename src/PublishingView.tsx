@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {Upload,Link,RefreshCw,Film,FolderOpen,Settings2,Youtube,Music2,ArrowLeft,X} from "lucide-react";
-import type {PublishingApi,PublishingState,PublishPost,PublishAccount,Platform,CreatorInfo,SendPost} from "../shared/publishing";
+import type {PublishingApi,PublishingState,PublishPost,PublishAccount,CreatorInfo,SendPost} from "../shared/publishing";
 import {TIKTOK_COVER_SECONDS} from "../shared/publishing";
 
 const media=(file:string)=>"hbg-media://local/"+encodeURIComponent(file);
@@ -108,34 +108,34 @@ function FolderLibrary({state,busy,open,openFile,match}:{state:PublishingState;b
 
 function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPost;accounts:PublishAccount[];api:PublishingApi;reload:()=>Promise<void>;parentBusy:boolean;onBack:()=>void}){
   const [title,setTitle]=useState(post.title),[description,setDescription]=useState(post.description),[caption,setCaption]=useState(post.caption);
-  const [platform,setPlatform]=useState<Platform>("youtube"),[accountId,setAccount]=useState(""),[creator,setCreator]=useState<CreatorInfo>(),[privacy,setPrivacy]=useState("");
+  const [selectedChannel,setAccount]=useState(""),[creator,setCreator]=useState<CreatorInfo>(),[privacy,setPrivacy]=useState("");
   const [kids,setKids]=useState(""),[synthetic,setSynthetic]=useState(false),[comment,setComment]=useState(false),[duet,setDuet]=useState(false),[stitch,setStitch]=useState(false),[ownBrand,setOwnBrand]=useState(false),[paidBrand,setPaidBrand]=useState(false),[coverMs,setCoverMs]=useState(0);
-  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[preview,setPreview]=useState(false),[consent,setConsent]=useState(false),[another,setAnother]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[consent,setConsent]=useState(false);
   const video=useRef<HTMLVideoElement>(null);
   const [prependThumbnail,setPrependThumbnail]=useState(true);
   const useThumbnail=prependThumbnail&&!!post.thumbnail;
   const locked=post.attempts.some(a=>a.state!=="failed");const disabled=busy||parentBusy;
   const available=accounts.filter(channel=>!post.attempts.some(a=>a.accountId===channel.id&&a.state!=="failed"));
-  const account=accounts.find(a=>a.id===accountId);
+  const account=available.length===1?available[0]:available.find(a=>a.id===selectedChannel);
+  const accountId=account?.id||"";
+  const platform=account?.platform;
   useEffect(()=>{
-    let cancelled=false;setCreator(undefined);setPrivacy("");setComment(false);setDuet(false);setStitch(false);setPreview(false);setConsent(false);
+    let cancelled=false;setCreator(undefined);setPrivacy("");setComment(false);setDuet(false);setStitch(false);setConsent(false);
     if(account?.platform==="tiktok")api.creator(account.id).then(data=>{if(!cancelled)setCreator(data);}).catch(e=>{if(!cancelled)setError(e.message);});
     return ()=>{cancelled=true;};
   },[accountId]);
-  async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,""));setPreview(false);}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
+  async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,""));}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
   const save=()=>api.edit(post.id,{title,description,caption});
-  async function prepare(){
+  async function send(){
     if(!post.video)throw new Error("Chưa chọn video để đăng.");
     if(!account)throw new Error("Chưa chọn kênh đăng.");
     if(!privacy)throw new Error("Chưa chọn Quyền riêng tư ở bên dưới biểu mẫu.");
     if(platform==="youtube"&&!kids)throw new Error("Chọn nội dung có dành cho trẻ em hay không.");
     if(platform==="tiktok"&&(!creator||post.video.duration+(useThumbnail?TIKTOK_COVER_SECONDS:0)>creator.max_video_post_duration_sec))throw new Error("Chưa tải được thông tin TikTok hoặc video dài hơn giới hạn kênh (tính cả ảnh bìa đầu video).");
-    if(!locked)await save();setConsent(false);setPreview(true);
-  }
-  async function send(){
-    const input:SendPost={postId:post.id,accountId,privacy,consent:true,madeForKids:kids==="yes",synthetic,comment,duet,stitch,ownBrand,paidBrand,coverMs,prependThumbnail:platform==="tiktok"&&useThumbnail};
     if(!consent)throw new Error("Xác nhận nội dung trước khi đăng.");
-    setPreview(false);await api.send(input);
+    if(!locked)await save();
+    const input:SendPost={postId:post.id,accountId,privacy,consent:true,madeForKids:kids==="yes",synthetic,comment,duet,stitch,ownBrand,paidBrand,coverMs,prependThumbnail:platform==="tiktok"&&useThumbnail};
+    setConsent(false);await api.send(input);
   }
   useEffect(()=>{if(!busy)return;const timer=setInterval(()=>{reload().catch(()=>{});},3000);return ()=>clearInterval(timer);},[busy]);
   return <section className="publishing-card publishing-editor">
@@ -156,25 +156,19 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
         {a.platform==="youtube"&&a.state==="unknown"&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.openLink("https://studio.youtube.com/channel/"+encodeURIComponent(a.accountId.slice(8))+"/videos"))}>Mở YouTube Studio</button>}
         <div className="publishing-actions">{a.state!=="published"&&a.state!=="failed"&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>api.refresh(post.id,a.id))}>{a.state==="processing"?"Cập nhật trạng thái":"Kiểm tra lượt tải"}</button>}{a.url&&<button className="secondary" onClick={()=>run(()=>api.openLink(a.url!))}>Mở bài đăng</button>}</div>
       </div>)}
-      {locked&&!another&&available.length>0&&<div className="publishing-summary-action"><button className="primary" disabled={disabled} onClick={()=>{setAccount("");setPlatform(available[0].platform);setAnother(true);}}><Upload size={16}/>Đăng lên kênh khác</button></div>}
     </section>}
     </section>
 
-    {(!locked||another)&& (preview?<div className="publishing-confirm"><h3>Xác nhận đăng lên {platform==="youtube"?"YouTube":"TikTok"}</h3><p>Kênh: <strong>{creator?.creator_nickname||account?.name}</strong> · {privacyNames[privacy]||privacy}</p>
-      {platform==="youtube"?<><h4>{title}</h4><p className="publishing-copy">{description}</p>{post.thumbnail&&<img src={media(post.thumbnail)} alt="Thumbnail YouTube"/>}<p>Dành cho trẻ em: {kids==="yes"?"Có":"Không"}</p></>:<><p className="publishing-copy">{caption}</p><p>Ảnh bìa: {useThumbnail?"thumbnail chèn vào 0,5 giây đầu video":"khung hình tại "+(coverMs/1000).toFixed(1)+"s"} · Bình luận {comment?"bật":"tắt"} · Duet {duet?"bật":"tắt"} · Stitch {stitch?"bật":"tắt"}</p><p>Quảng bá thương hiệu của bạn: {ownBrand?"Có":"Không"} · Hợp tác trả phí: {paidBrand?"Có":"Không"}</p></>}
-      <>{platform==="tiktok"&&useThumbnail&&<div className="publishing-thumbnail"><img src={media(post.thumbnail!)} alt="Ảnh bìa sẽ xuất hiện trong 0,5 giây đầu"/><p>Video đăng dài thêm 0,5 giây. Khung xem bên trái là video gốc.</p></div>}</><p>Nội dung tổng hợp/AI cần khai báo: {synthetic?"Có":"Không"}</p>
-      <label className="publishing-check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Tôi xác nhận đúng video, đúng kênh, nội dung và quyền sử dụng âm nhạc. {platform==="tiktok"&&"Tôi đồng ý Music Usage Confirmation và Branded Content Policy của TikTok."}</label>
-      {platform==="tiktok"&&<div className="publishing-actions"><button className="secondary" onClick={()=>api.openLink("https://www.tiktok.com/legal/page/global/music-usage-confirmation/en")}>Music Usage Confirmation</button><button className="secondary" onClick={()=>api.openLink("https://www.tiktok.com/legal/page/global/bc-policy/en")}>Branded Content Policy</button></div>}
-      <div className="publishing-actions"><button className="secondary" disabled={disabled} onClick={()=>setPreview(false)}>Quay lại chỉnh sửa</button><button className="primary" disabled={disabled||!consent} onClick={()=>run(send)}><Upload size={16}/>Đăng ngay</button></div>
-    </div>:<>
-      <fieldset disabled={disabled}>
-        <div className="publishing-fields-row">
-        <label>Nền tảng<select value={platform} onChange={e=>{setPlatform(e.target.value as Platform);setAccount("");setPreview(false);}}><option value="youtube">YouTube</option><option value="tiktok">TikTok</option></select></label>
-        <label>Kênh<select value={accountId} onChange={e=>setAccount(e.target.value)}><option value="">Chọn kênh đã kết nối</option>{available.filter(a=>a.platform===platform).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></div>
+    {available.length>0&&<fieldset disabled={disabled} onChange={e=>{if(!(e.target instanceof HTMLInputElement&&e.target.name==="consent"))setConsent(false);}}>
+      {available.length===1?<p><strong>{platform==="youtube"?"YouTube":"TikTok"} · {account?.name}</strong></p>:
+        <label>Kênh đăng<select value={accountId} onChange={e=>setAccount(e.target.value)}>
+          <option value="">Chọn kênh</option>
+          {available.map(a=><option key={a.id} value={a.id}>{a.platform==="youtube"?"YouTube":"TikTok"} · {a.name}</option>)}
+        </select></label>}
+      {account&&<>
         {platform==="youtube"?<>
           <label>Tiêu đề ({title.length}/100)<input disabled={locked} maxLength={100} value={title} onChange={e=>setTitle(e.target.value)}/></label>
           <label>Mô tả<textarea disabled={locked} rows={4} maxLength={5000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
-          <details className="publishing-options"><summary>Ảnh bìa YouTube</summary><div className="publishing-thumbnail">{post.thumbnail?<img src={media(post.thumbnail)} alt="Thumbnail đã lưu khi export"/>:<p>Chưa có ảnh bìa từ footage; chọn ảnh nếu cần.</p>}<button className="secondary" disabled={locked} onClick={()=>run(()=>api.choose(post.id,"thumbnail"))}>Đổi ảnh bìa</button></div></details>
           <label>Video dành cho trẻ em?<select value={kids} onChange={e=>setKids(e.target.value)}><option value="">Chọn</option><option value="yes">Có, dành cho trẻ em</option><option value="no">Không dành cho trẻ em</option></select></label>
         </>:<>
           {creator&&<p>Đăng lên <strong>{creator.creator_nickname} (@{creator.creator_username})</strong> · Tối đa {creator.max_video_post_duration_sec}s</p>}
@@ -188,9 +182,11 @@ function PostEditor({post,accounts,api,reload,parentBusy,onBack}:{post:PublishPo
         </>}
         <label>Quyền riêng tư<select value={privacy} onChange={e=>setPrivacy(e.target.value)}><option value="">Chọn quyền riêng tư</option>{(platform==="youtube"?["private","unlisted","public"]:creator?.privacy_level_options||[]).map(p=><option key={p} value={p}>{privacyNames[p]||p}</option>)}</select></label>
         <label className="publishing-check"><input type="checkbox" checked={synthetic} onChange={e=>setSynthetic(e.target.checked)}/>Nội dung tổng hợp hoặc chỉnh sửa bằng AI cần khai báo trên nền tảng</label>
-        <div className="publishing-actions"><button className="primary" disabled={!post.video||!accountId} onClick={()=>run(prepare)}>Tiếp tục</button></div>
-      </fieldset>
-    </>)}
+        <label className="publishing-check"><input type="checkbox" name="consent" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Tôi xác nhận nội dung, kênh và quyền sử dụng nhạc. {platform==="tiktok"&&"Tôi đồng ý với chính sách TikTok."}</label>
+        {platform==="tiktok"&&<p><a href="#" onClick={e=>{e.preventDefault();run(()=>api.openLink("https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"));}}>Quyền sử dụng nhạc</a> · <a href="#" onClick={e=>{e.preventDefault();run(()=>api.openLink("https://www.tiktok.com/legal/page/global/bc-policy/en"));}}>Nội dung thương hiệu</a></p>}
+        <button className="primary" disabled={!post.video||!consent||!privacy||(platform==="youtube"?!kids:!creator)} onClick={()=>run(send)}><Upload size={16}/>Đăng lên {account.name} {privacy&&"· "+privacyNames[privacy]}</button>
+      </>}
+    </fieldset>}
     {busy&&<p role="status">Đang xử lý… Giữ ứng dụng mở đến khi hoàn tất.</p>}
 
     </div></div>

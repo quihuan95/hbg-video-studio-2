@@ -1,15 +1,15 @@
 import React,{useEffect,useRef} from "react";
-import {ArrowRight,Send,Sparkles,X} from "lucide-react";
+import {Send,Sparkles,X} from "lucide-react";
 import {previousPlans} from "../shared/plan-memory";
 import type {Project} from "../shared/types";
 
 import { parseProjectSources } from "../shared/footage-paths";
 
-export function PlanChatPanel({project:p,projects,change,send,apply}:{
+export function PlanChatPanel({project:p,projects,change,send}:{
   project:Project; projects:Project[]; change:(patch:Partial<Project>)=>void;
-  send:(reference?:string,pasted?:string)=>void; apply:()=>void;
+  send:(reference?:string,pasted?:string)=>void;
 }){
-  const turns=p.planChat?.turns??[],draft=p.planChat?.proposal;
+  const turns=p.planChat?.turns??[];
   const request=p.briefDraft?.trim() || "";
   const docs=p.briefDocuments??[];
   const prior=previousPlans(parseProjectSources(request).text,p.id,projects);
@@ -18,7 +18,7 @@ export function PlanChatPanel({project:p,projects,change,send,apply}:{
   useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight;},[p.planChat]);
   return <section className="card brief-chat">
     <div className="section-heading"><div className="section-icon"><Sparkles size={20}/></div>
-      <div><h2>Trò chuyện với trợ lý dựng video</h2><p>Bạn có thể bàn ý tưởng, hỏi về tài liệu hoặc yêu cầu dựng phân cảnh. Bản dựng chỉ thay đổi khi bạn duyệt.</p></div>
+      <div><h2>Trò chuyện với trợ lý dựng video</h2><p>Gửi kịch bản để tự lắp cảnh. Muốn sửa, bạn cứ nhắn ở đây.</p></div>
     </div>
     {!!turns.length && <div className="brief-log" ref={log} role="log">{turns.map((turn,i)=><React.Fragment key={i}>
       <p>{turn.request}</p><p>{turn.reply}</p>
@@ -32,20 +32,16 @@ export function PlanChatPanel({project:p,projects,change,send,apply}:{
         <button type="button" title="Gỡ tài liệu" aria-label={"Gỡ "+d.name} onClick={()=>change({briefDocuments:docs.filter((_,j)=>i!==j)})}><X size={16}/></button>
       </div>)}
     </div>}
-    {draft && <div className="brief-proposal">
-      <div className="brief-actions"><strong>Bản đề xuất · {draft.rows.length} phân đoạn · {draft.duration}s {p.outroDurationMs && p.outro ? "(gồm "+p.outroDurationMs/1000+"s outro)" : ""} · {draft.ratio}</strong>
-        <button className="primary" onClick={apply}>Duyệt và dựng tự động · {p.exportMode==="mp4"?"MP4":"CapCut"} <ArrowRight size={16}/></button>
-      </div>
-      <div className="brief-list">{draft.rows.map((r,i)=><div key={i}>
-        <b>{i+1}. {r.name} · {r.seconds}s</b> <small>{r.codes || "Tìm theo mô tả"}</small>
+    {!!p.scenePlan?.length && <details className="brief-proposal">
+      <summary>{p.scenePlan.length} phân đoạn · {p.duration}s · {p.ratio}</summary>
+      <div className="brief-list">{p.scenePlan.map((r,i)=><div key={i}>
+        <b>{i+1}. {r.name} · {r.seconds}s</b>
         <p>{r.visuals}</p>
-        {draft.picks?.[i] && <p><b>Footage</b> · {p.assets.find(a=>a.id===draft.picks![i]!.assetId)?.name||"File không còn trong dự án"} · {(draft.picks[i].startMs/1000).toFixed(2)}–{(draft.picks[i].startMs/1000+r.seconds).toFixed(2)}s</p>}
-        {draft.picks?.[i]===null && <p><b>Chưa có hình phù hợp</b> · {p.useFootagePlaceholders?"Dùng placeholder":"Chờ bổ sung footage"}</p>}
-        {r.voice && <p><b>Lời đọc</b> · {r.voice}</p>}
-        {r.caption && <p><b>Phụ đề tiếng Anh</b> · {r.caption}</p>}
-        {r.onScreen && <p><b>Chữ trên màn hình</b> · {r.onScreen}</p>}
+        {r.voice && <p>{r.voice}</p>}
+        {r.caption && <p>{r.caption}</p>}
+        {r.onScreen && <p>{r.onScreen}</p>}
       </div>)}</div>
-    </div>}
+    </details>}
 
     <textarea onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}} onDrop={e=>{
       if(!e.dataTransfer.files.length)return;
@@ -64,7 +60,7 @@ export function PlanChatPanel({project:p,projects,change,send,apply}:{
       value={p.briefDraft??""} onChange={e=>change({briefDraft:e.target.value})}
       onKeyDown={e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing&&!e.repeat){e.preventDefault();submit();}}}/>
     <div className="brief-actions brief-submit-row">
-      <small>Dán link, dán đường dẫn hoặc kéo file vào ô này. Nếu nhập kèm yêu cầu dựng, bấm Gửi yêu cầu.</small>
+      <small>Ctrl + Enter để gửi</small>
       <button className="primary" disabled={!request} onClick={submit}><Send size={15}/> Gửi yêu cầu</button>
     </div>
   </section>;
