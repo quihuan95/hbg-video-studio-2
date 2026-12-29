@@ -24,6 +24,25 @@ export class Publishing {
   private initialized?:Promise<void>;
   constructor(private dir:string,private grant:(p:string)=>string,private probe:(file:string)=>Promise<any>,private render?:(args:string[])=>Promise<unknown>){this.auth=new PublishingAuth(dir);}
   get uploading(){return this.busy;}
+  async configSnapshot(){
+    await this.init();
+    if(this.busy||this.scanning)throw new Error("Đợi thao tác đăng video hoàn tất.");
+    return {library:this.library,clients:this.auth.clientSettings()};
+  }
+  async restoreConfig(library:PublishingState["library"],clients?:ReturnType<PublishingAuth["clientSettings"]>){
+    const before=await this.configSnapshot();
+    if(clients)await this.auth.restoreClients(clients);
+    if(library===before.library)return;
+    this.library=library;
+    try{
+      if(library)await this.saveLibrary();
+      else await fs.rm(path.join(this.dir,"library.json"),{force:true});
+    }catch(e){
+      this.library=before.library;
+      if(clients)await this.auth.restoreClients(before.clients);
+      throw e;
+    }
+  }
   private init(){return this.initialized??=(async()=>{
     await fs.mkdir(this.dir,{recursive:true});await this.auth.load();
     try{this.posts=JSON.parse(await fs.readFile(path.join(this.dir,"posts.json"),"utf8"));}

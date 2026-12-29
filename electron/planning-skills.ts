@@ -20,6 +20,8 @@ export class PlanningSkills{
     return path.join(this.root,"planning-skills",folder,"SKILL.md");
   }
   async remove(id:string){await fs.rm(this.file(id),{force:true});}
+  async globalRules(){return this.read("global");}
+  async restoreGlobal(body:string){await this.write("global","",compact(clean(body),1500));}
   private async write(scope:Scope,id:string,body:string){
     const file=this.file(scope==="global"?undefined:id);
     await fs.mkdir(path.dirname(file),{recursive:true});
@@ -29,23 +31,23 @@ export class PlanningSkills{
     await fs.writeFile(tmp,markdown,"utf8");
     await fs.rename(tmp,file);
   }
-  private async read(scope:Scope,p:Project){
+  private async read(scope:Scope,id="",notes=""){
     const shared=scope==="global";
-    const file=this.file(shared?undefined:p.id);
+    const file=this.file(shared?undefined:id);
     try{return compact(clean(await fs.readFile(file,"utf8")),shared?1500:2000);}
     catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
-    let legacy=p.projectNotes||"";
+    let legacy=notes;
     if(shared){
       try{legacy=z.string().parse(JSON.parse(await fs.readFile(path.join(this.root,"planning-rules.json"),"utf8")));}
       catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;legacy="";}
     }
     const body=compact(clean(legacy),shared?1500:2000);
-    await this.write(scope,p.id,body);
+    await this.write(scope,id,body);
     return body;
   }
   async open(p:Project,request:string,style?:string){
-    const global=await this.read("global",p);
-    const project=await this.read("project",p);
+    const global=await this.read("global");
+    const project=await this.read("project",p.id,p.projectNotes);
     const notes=classifyNotes(request);
     const local=notes.project.filter(s=>!sensitive.test(s));
     const base=style?project.split("\n").filter(l=>!l.startsWith("Mẫu dựng tham khảo ·")).join("\n"):project;

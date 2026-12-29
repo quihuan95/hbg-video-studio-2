@@ -1124,6 +1124,9 @@ footer span {
 .section-keyword-editor small { display: block; margin-top: 8px; color: #e0e9f5; }
 .section-keyword-editor + .beat-title { margin-top: 0; }
 .config-transfer { padding: 16px; margin-bottom: 20px; border: 1px solid #d5e1ef; border-radius: var(--ui-radius); }
+.config-transfer > details > summary { cursor:pointer; font-size:13px; font-weight:600; }
+.config-transfer > details > label { margin-top:12px; }
+.config-transfer > .export-actions { margin-top:14px; }
 .config-transfer > p { margin: 12px 0; overflow-wrap: anywhere; }
 .footage-picker { margin: 20px 0; padding: 16px; border: 1px solid #d5e1ef; border-radius: var(--ui-radius); }
 .footage-picker summary { cursor: pointer; }

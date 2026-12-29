@@ -15,7 +15,13 @@ export function PublishingView(){
   const channelDialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const dialog=channelDialog.current;if(!dialog)return;if(config&&!dialog.open)dialog.showModal();else if(!config&&dialog.open)dialog.close();},[config]);
   async function reload(){if(api)setState(await api.list());}
-  useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
+  useEffect(()=>{
+    if(!api)return;
+    api.list().then(initial=>{
+      setState(initial);
+      if(initial.library?.needsScan)void run(()=>api.scanFolder(false));
+    }).catch(e=>setError(e.message));
+  },[]);
   async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message);}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
   if(!api)return <div className="info-note">Mở bản desktop để kết nối và đăng video.</div>;
   const post=state?.posts.find(p=>p.id===selected);

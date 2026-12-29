@@ -43,3 +43,32 @@ test("cloud JSON only changes supplied public settings and accepts a public back
   for(const raw of ["", "{}", "{", '{"reuse":{"reuseDays":-1}}','{"admin":1}',JSON.stringify(exportConfig(settings,true))])
     assert.throws(()=>readCloudSettings(raw,local),e=>e instanceof Error&&!e.message.includes(settings.openaiKey));
 });
+
+
+import {exportAppConfig,importAppConfig,preferences} from "../electron/app-config";
+import {createProject} from "../shared/types";
+test("app backup restores settings and encrypted channel clients without project content",async()=>{
+  const project={...createProject(),title:"private project",exportMode:"mp4" as const};
+  const options={
+    preferences:preferences.parse(project),cloudSource:"",rules:"Dùng giọng tự nhiên",
+    folders:{capcut:"",video:"",updates:""},
+    catalog:{rows:[],groups:[]}
+  };
+  const clients={tiktok:{clientKey:"client-id",clientSecret:"test-client-secret"}};
+  const password="backup-password";
+  const backup=await exportAppConfig(settings,options,clients,password);
+  const text=JSON.stringify(backup);
+  for(const secret of ["private project",settings.openaiKey,settings.elevenKey,settings.geminiKey,clients.tiktok.clientSecret,password])
+    assert.ok(!text.includes(secret));
+  const local={...settings,openaiKey:"local-key"};
+  await assert.rejects(importAppConfig(text,local,"wrong-password"),/Sai mật khẩu/);
+  const restored=await importAppConfig(text,local,password);
+  assert.deepEqual(restored.clients,clients);
+  assert.equal(restored.settings.openaiKey,settings.openaiKey);
+  assert.equal(restored.options?.preferences.exportMode,"mp4");
+  const publicFile=await exportAppConfig(settings,options,clients,"");
+  const publicImport=await importAppConfig(JSON.stringify(publicFile),local,"");
+  assert.equal(publicImport.settings.openaiKey,"local-key");
+  assert.equal(publicImport.clients,undefined);
+  assert.equal((await importAppConfig(JSON.stringify(exportConfig(settings,false)),local,"")).settings.openaiKey,"local-key");
+});

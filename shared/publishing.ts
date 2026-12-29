@@ -21,7 +21,7 @@ export const sendSchema=z.object({postId:z.string().uuid(),accountId:z.string().
   ownBrand:z.boolean(),paidBrand:z.boolean(),coverMs:z.number().int().min(0),prependThumbnail:z.boolean().optional()});
 export type SendPost=z.infer<typeof sendSchema>;
 export interface LibraryVideo {path:string;relativePath:string;postId?:string;error?:string}
-export interface PublishingState {posts:PublishPost[];accounts:PublishAccount[];configured:{youtube:boolean;tiktok:boolean};library?:{root:string;videos:LibraryVideo[];errors:string[]}}
+export interface PublishingState {posts:PublishPost[];accounts:PublishAccount[];configured:{youtube:boolean;tiktok:boolean};library?:{root:string;videos:LibraryVideo[];errors:string[];needsScan?:boolean}}
 export interface PublishingApi {
   openLink(url:string):Promise<void>;
   list():Promise<PublishingState>;

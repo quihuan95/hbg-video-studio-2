@@ -53,6 +53,13 @@ export class PublishingAuth {
     this.writes=work;return work;
   }
   publicState(){return {accounts:this.data.accounts.map(({id,platform,name})=>({id,platform,name})),configured:{youtube:!!this.data.configs.youtube,tiktok:!!this.data.configs.tiktok}};}
+  clientSettings(){return {...this.data.configs};}
+  async restoreClients(configs:Vault["configs"]){
+    if(this.busy||this.tokens.size)throw new Error("Đợi kết nối kênh hoàn tất.");
+    const previous=this.data.configs;
+    this.data.configs=configs;
+    try{await this.save();}catch(e){this.data.configs=previous;throw e;}
+  }
   account(id:string){const a=this.data.accounts.find(a=>a.id===id);if(!a)throw new Error("Kết nối lại kênh trước khi đăng.");return a;}
   async configure(platform:Platform,config:Config){
     if(this.busy)throw new Error("Đang kết nối tài khoản.");

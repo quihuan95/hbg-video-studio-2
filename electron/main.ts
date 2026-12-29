@@ -55,7 +55,8 @@ import { ShotAnalyzer } from "./shot-analyzer";
 import { validateUniqueScenes } from "../shared/unique-scenes";
 import { applyPlaceholders } from "../shared/placeholders";
 import { framingFilter } from "../shared/framing";
-import { readCloudSettings, exportConfig, importConfig, mergeSettings } from "./config";
+import { readCloudSettings, mergeSettings } from "./config";
+import {exportAppConfig,importAppConfig,preferences} from "./app-config";
 import { createJsx } from "./jsx-export";
 import { projectShots,analysisCounts,optionsSchema, PIPELINE } from "../shared/analyzer";
 import {localBrief,googleDocument,googleConfig,parseGoogleLink} from "./brief-reader";
@@ -90,6 +91,7 @@ protocol.registerSchemesAsPrivileged([
 let win: BrowserWindow;
 let controller: AbortController | undefined;
 let cloudSource="";
+let defaults:Partial<Project>|undefined;
 let syncedAt="";
 let settings: Settings = {
   geminiKey: "",
@@ -1283,21 +1285,21 @@ async function capCutRoot():Promise<string> {
   }
 }
 
-async function persistSettings(next: Settings,source=cloudSource,at=syncedAt) {
+async function persistSettings(next: Settings,source=cloudSource,at=syncedAt,profile=defaults) {
   const { model, geminiModel, voiceId, voiceModel, openaiKey, elevenKey, geminiKey } = next;
   await atomic(path.join(dataDir(), "settings.json"), {
-    cloudSource:source,syncedAt:at,reuse: next.reuse, model, geminiModel, voiceId, voiceModel,
+    defaults:profile,cloudSource:source,syncedAt:at,reuse: next.reuse, model, geminiModel, voiceId, voiceModel,
     keys: safeStorage.isEncryptionAvailable()
       ? safeStorage.encryptString(JSON.stringify({ openaiKey, elevenKey, geminiKey })).toString("base64")
       : undefined,
   });
-  cloudSource=source; syncedAt=at;
+  defaults=profile; cloudSource=source; syncedAt=at;
   settings = next;
   return status();
 }
 function status() {
   return {
-    cloudSource,syncedAt,reuse: settings.reuse,
+    defaults,cloudSource,syncedAt,reuse: settings.reuse,
     geminiConfigured: !!settings.geminiKey,
     geminiModel: settings.geminiModel,
     openaiConfigured: !!settings.openaiKey,
@@ -1351,6 +1353,8 @@ app
       const saved = JSON.parse(
         await fs.readFile(path.join(dataDir(), "settings.json"), "utf8"),
       );
+      defaults=preferences.safeParse(saved.defaults).data;
+      if(defaults?.outro)defaults.outroDurationMs=z.number().int().positive().optional().parse(saved.defaults.outroDurationMs);
       if(typeof saved.cloudSource==='string')cloudSource=saved.cloudSource;
       if(typeof saved.syncedAt==='string')syncedAt=saved.syncedAt;
       settings = {
@@ -1706,6 +1710,12 @@ app
       return result.filePath;
     });
     handle("settings:get", status);
+    const folderSetting=async(file:string)=>fs.readFile(file,"utf8").then(text=>JSON.parse(text)).catch(()=>undefined);
+    const passwordInput=z.string().max(256).default("");
+    const catalogPath=path.join(dataDir(),"scene-library.json");
+    const checkReady=()=>{
+      if(controller||shotAnalyzer.busy||updating||publishing.uploading)throw new Error("Đợi tác vụ hiện tại hoàn tất trước khi đổi cấu hình.");
+    };
     handle("settings:sync",async raw=>{
       if(controller || shotAnalyzer.busy)throw new Error("Hãy đợi tác vụ hiện tại hoàn tất.");
       const source=z.string().trim().min(1).max(4096).parse(raw);
@@ -1758,26 +1768,89 @@ app
       if (controller || shotAnalyzer?.busy) throw new Error("Hãy đợi tác vụ hiện tại hoàn tất trước khi đổi cấu hình.");
       return persistSettings(mergeSettings(settings, settingsSchema.parse(raw)));
     });
-    handle("settings:export", async (raw, includeKeys) => {
-      const config = exportConfig(mergeSettings(settings, settingsSchema.parse(raw)), z.boolean().parse(includeKeys));
-      const result = await dialog.showSaveDialog(win, {
-        title: "Xuất config", defaultPath: "hbg-config.json", filters: [{ name: "Config JSON", extensions: ["json"] }],
+    handle("settings:export", async (raw,password,project,source) => {
+      const current=mergeSettings(settings,settingsSchema.parse(raw));
+      const profile=preferences.parse({...project,brandApplied:true});
+      const snapshot=await publishing.configSnapshot();
+      const config=await exportAppConfig(current,{
+        preferences:profile,cloudSource:z.string().trim().parse(source),
+        catalog:{groups:sceneGroups,rows:sceneLibrary.map(({footage,...row})=>row)},
+        rules:await skills.globalRules(),
+        folders:{capcut:await folderSetting(capCutPreference())||"",updates:(await folderSetting(updateConfig))?.folder||"",video:snapshot.library?.root||""},
+      },snapshot.clients,passwordInput.parse(password));
+      const result=await dialog.showSaveDialog(win,{
+        title:"Xuất cấu hình HBG Studio",defaultPath:"hbg-config.json",filters:[{name:"Config JSON",extensions:["json"]}],
       });
-      if (result.canceled || !result.filePath) return;
-      await atomic(result.filePath, config);
+      if(result.canceled||!result.filePath)return;
+      await atomic(result.filePath,config);
       return result.filePath;
     });
-    handle("settings:import", async () => {
-      if (controller || shotAnalyzer?.busy) throw new Error("Hãy đợi tác vụ hiện tại hoàn tất trước khi nhập cấu hình.");
-      const result = await dialog.showOpenDialog(win, { title: "Nhập config", properties: ["openFile"], filters: [{ name: "Config JSON", extensions: ["json"] }] });
-      if (result.canceled || !result.filePaths[0]) return;
-      const file = result.filePaths[0];
-      if ((await fs.stat(file)).size > 1024 * 1024) throw new Error("File config quá lớn (tối đa 1 MB).");
-      const data=await fs.readFile(file, "utf8");
-      let next:Settings;
-      try{next=importConfig(data,settings);}catch{next=readCloudSettings(data,settings);}
-      if (controller || shotAnalyzer?.busy) throw new Error("Một tác vụ đang chạy. Hãy nhập cấu hình sau khi hoàn tất.");
-      return persistSettings(next);
+    handle("settings:import", async rawPassword => {
+      checkReady();
+      const result=await dialog.showOpenDialog(win,{title:"Nhập cấu hình HBG Studio",properties:["openFile"],filters:[{name:"Config JSON",extensions:["json"]}]});
+      if(result.canceled||!result.filePaths[0])return;
+      const file=result.filePaths[0];
+      if((await fs.stat(file)).size>4*1024*1024)throw new Error("File cấu hình vượt quá 4 MB.");
+      const parsed=await importAppConfig(await fs.readFile(file,"utf8"),settings,passwordInput.parse(rawPassword));
+      checkReady();
+      if(!parsed.options)return persistSettings(parsed.settings);
+      const {folders,catalog,rules,cloudSource:source}=parsed.options;
+      const profile:Partial<Project>={...parsed.options.preferences,brandApplied:true};
+      const skipped:string[]=[];
+      const previous=await publishing.configSnapshot();
+      const library=previous.library;
+      const beforeRules=await skills.globalRules();
+      const beforeCapcut=await folderSetting(capCutPreference());
+      const beforeUpdates=await folderSetting(updateConfig);
+      const local=async (name:string,folder:string)=>{
+        if(!folder)return false;
+        const ok=path.isAbsolute(folder)&&!folder.startsWith(String.raw`\\?`)&&await fs.stat(folder).then(stat=>stat.isDirectory()).catch(()=>false);
+        if(!ok)skipped.push(name);
+        return ok;
+      };
+      const capcut=await local("CapCut",folders.capcut)&&await validRoot(folders.capcut);
+      if(folders.capcut&&!capcut&&!skipped.includes("CapCut"))skipped.push("CapCut");
+      const updates=await local("nguồn cập nhật",folders.updates);
+      const video=await local("thư mục video",folders.video);
+      for(const key of ["logo","outro","musicPath","keywordSoundPath"] as const){
+        const value=profile[key];
+        if(!value)continue;
+        if(!allowed.has(path.resolve(value))||!await fs.stat(value).then(stat=>stat.isFile()).catch(()=>false)){
+          skipped.push(key);delete profile[key];
+        }else if(key==="outro")profile.outroDurationMs=await outroDuration(value);
+      }
+      if(!parsed.options.preferences.logo)profile.logo=undefined;
+      if(!parsed.options.preferences.outro){profile.outro=undefined;profile.outroDurationMs=undefined;}
+      if(!parsed.options.preferences.musicPath)profile.musicPath=undefined;
+      if(!parsed.options.preferences.keywordSoundPath)profile.keywordSoundPath=undefined;
+      const rows=catalog.rows.map(row=>({...row,footage:sceneLibrary.find(r=>r.code===row.code)?.footage}));
+      for(const row of sceneLibrary)if(row.footage?.length&&!rows.some(r=>r.code===row.code))rows.push({...row,footage:row.footage});
+      const nextCatalog=catalogSchema.parse({rows,groups:[...new Set([...catalog.groups,...groupsFrom(rows)])]});
+      await librarySaveQueue;
+      checkReady();
+      const undo:(()=>Promise<void>)[]=[];
+      const replace=async (file:string,value:unknown,old:unknown)=>{
+        await atomic(file,value);
+        undo.push(()=>old===undefined?fs.rm(file,{force:true}):atomic(file,old));
+      };
+      try{
+        await replace(catalogPath,{...nextCatalog,tourVersion:1},await folderSetting(catalogPath));
+        await skills.restoreGlobal(rules);
+        undo.push(()=>skills.restoreGlobal(beforeRules));
+        if(capcut||!folders.capcut)await replace(capCutPreference(),folders.capcut,beforeCapcut);
+        if(updates||!folders.updates)await replace(updateConfig,{folder:folders.updates},beforeUpdates);
+        const nextLibrary=video&&library?.root!==folders.video?{root:folders.video,videos:[],errors:[],needsScan:true}:library;
+        if(nextLibrary!==library||parsed.clients){
+          await publishing.restoreConfig(nextLibrary,parsed.clients?{...previous.clients,...parsed.clients}:undefined);
+          undo.push(()=>publishing.restoreConfig(library,parsed.clients?previous.clients:undefined));
+        }
+        const next=await persistSettings(parsed.settings,source,source===cloudSource?syncedAt:"",profile);
+        sceneLibrary=nextCatalog.rows;sceneGroups=nextCatalog.groups;
+        return {...next,preferences:profile,skipped};
+      }catch(e){
+        for(const rollback of undo.reverse())await rollback();
+        throw e;
+      }
     });
     handle("job:analyze", (p, persist) => job(p, analyze,false,persist !== false));
     handle("assets:outro-info", (file) =>

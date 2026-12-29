@@ -130,6 +130,7 @@ export interface Settings {
   voiceModel: string;
 }
 export interface SettingsStatus {
+  defaults?:Partial<Project>;
   cloudSource?:string; syncedAt?:string;
   reuse?:ReusePolicy;
   geminiConfigured: boolean;
@@ -141,6 +142,7 @@ export interface SettingsStatus {
   voiceModel: string;
   secureStorage: boolean;
 }
+export type ConfigImport=SettingsStatus & {preferences?:Partial<Project>;skipped?:string[]};
 export interface Progress {
   stage: string;
   message: string;
@@ -197,9 +199,9 @@ export interface StudioApi {
   savedOpenAIKey(): Promise<string>;
   savedElevenLabsKey(): Promise<string>;
   saveSettings(settings: Settings): Promise<SettingsStatus>;
-  exportSettings(settings: Settings, includeKeys: boolean): Promise<string | undefined>;
+  exportSettings(settings:Settings,password:string,project:Project,cloudSource:string):Promise<string|undefined>;
   syncSettings(link:string):Promise<SettingsStatus>;
-  importSettings(): Promise<SettingsStatus | undefined>;
+  importSettings(password:string):Promise<ConfigImport|undefined>;
   analyze(project: Project, persist?: boolean): Promise<Project>;
   discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat & {intent?:"chat"|"plan"}>;
   applyPlan(project: Project): Promise<Project>;

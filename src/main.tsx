@@ -55,6 +55,7 @@ import {
   type Asset,
   type StudioApi,
   type SettingsStatus,
+  type ConfigImport,
   type Progress,
 } from "../shared/types";
 import "./styles.css";
@@ -104,9 +105,10 @@ function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(createProject);
   const [brand, setBrand] = useState<Partial<Project>>({});
-  const newProject = () => ({ ...createProject(), ...brand, brandApplied: Object.keys(brand).length > 0 });
+  const newProject = () => ({ ...createProject(), ...brand, brandApplied: Object.keys(brand).length > 0, ...status?.defaults });
   const [tab, setTab] = useState(0);
   const [view, setView] = useState<"editor" | "projects" | "stock" | "library" | "publishing">("editor");
+  const [configRevision,setConfigRevision]=useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; step: string; error: string }>();
   const [capcutPath, setCapcutPath] = useState(() => {
@@ -175,7 +177,7 @@ function App() {
     const initialId = project.id;
     api.brandDefaults().then(defaults => {
       setBrand(defaults);
-      setProject(current => current.id === initialId ? { ...defaults, ...current, brandApplied: Object.keys(defaults).length > 0 } : current);
+      setProject(current => current.id === initialId && !current.brandApplied ? { ...defaults, ...current, brandApplied: Object.keys(defaults).length > 0 } : current);
     }).catch(e => setError(e.message));
     api.sceneCatalog().then(setCatalog).catch(e=>setError(e.message));
     api
@@ -187,7 +189,10 @@ function App() {
       .catch((e) => setError(e.message));
     api
       .settings()
-      .then(setStatus)
+      .then(saved=>{
+        setStatus(saved);
+        if(saved.defaults)setProject(current=>current.id===initialId?{...current,...saved.defaults}:current);
+      })
       .catch((e) => setError(e.message));
     return api.onProgress(setProgress);
   }, []);
@@ -650,7 +655,7 @@ function App() {
         </header>
         <main>
           <AppUpdates startup/>
-          {view==="publishing" ? <PublishingView/> : view==="stock" ? <StockView project={project} add={assets=>{
+          {view==="publishing" ? <PublishingView key={configRevision}/> : view==="stock" ? <StockView project={project} add={assets=>{
             update(addSources(project,assets));
             setView("editor");setTab(0);setNotice("Đã thêm "+assets.length+" file từ kho. Chưa gọi AI.");
           }}/> : view === "library" ? <SceneLibrary key={JSON.stringify(catalog)} catalog={catalog} assets={[...project.assets,...projects.flatMap(p=>p.assets)]} save={async (rows,groups)=>{if (!api) throw new Error("Cần mở ứng dụng desktop."); setCatalog({rows:await api.saveSceneLibrary(rows,groups),groups});}}/> : view === "projects" ? (
@@ -1189,6 +1194,12 @@ function App() {
       {settingsOpen && (
         <SettingsModal
           status={status}
+          project={project}
+          restored={async profile=>{
+            update(profile);
+            setCatalog(await api!.sceneCatalog());
+            setConfigRevision(n=>n+1);
+          }}
           close={() => setSettingsOpen(false)}
           saved={(s) => {
             setStatus(s);
@@ -1266,7 +1277,7 @@ function App() {
                 <option value="mp4">Video MP4</option>
               </select>
             </label>
-            {project.exportMode==="mp4" ? <p className="muted">MP4 được lưu vào thư mục Downloads.</p> : <CapCutDestination/>}
+            {project.exportMode==="mp4" ? <p className="muted">MP4 được lưu vào thư mục Downloads.</p> : <CapCutDestination key={configRevision}/>}
           </details>
         </SettingsModal>
       )}
@@ -1324,12 +1335,15 @@ function CapCutDestination() {
 }
 
 function SettingsModal({
+  project, restored,
   children,
   status,
   close,
   saved,
   busy,
 }: {
+  project:Project;
+  restored:(profile:Partial<Project>)=>Promise<void>;
   children?: React.ReactNode;
   status?: SettingsStatus;
   close: () => void;
@@ -1356,7 +1370,8 @@ function SettingsModal({
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveConnecting, setDriveConnecting] = useState(false);
   useEffect(()=>{void api?.googleBrief("status").then(setDriveConnected).catch(()=>{});},[]);
-  const [includeKeys, setIncludeKeys] = useState(false);
+  const [password,setPassword]=useState("");
+  const [revision,setRevision]=useState(0);
   const [storedKey, setStoredKey] = useState("");
   const [keyEdited, setKeyEdited] = useState(false);
   const [storedElevenKey, setStoredElevenKey] = useState("");
@@ -1380,12 +1395,18 @@ function SettingsModal({
     try {
       if (!api?.exportSettings || !api?.importSettings) throw new Error("Hãy đóng và mở lại ứng dụng để nạp chức năng config.");
       if (action === "export") {
-        const file = await api.exportSettings(form, includeKeys);
-        if (file) setConfigNotice(`Đã xuất config: ${file}`);
+        const file = await api.exportSettings(form,password,project,cloudUrl);
+        if (file) {setPassword("");setConfigNotice(`Đã xuất cấu hình: ${file}`);}
       } else {
-        const next = action==="sync"?await api.syncSettings(cloudUrl):await api.importSettings();
+        const next:ConfigImport|undefined = action==="sync"?await api.syncSettings(cloudUrl):await api.importSettings(password);
         if (next) {
           saved(next);
+          if(action==="import")setPassword("");
+          if(next.preferences){
+            await restored(next.preferences);
+            setRevision(n=>n+1);
+            setCloudUrl(next.cloudSource??"");
+          }
           const [openai, eleven] = await Promise.all([api.savedOpenAIKey(), api.savedElevenLabsKey()]);
           setStoredKey(openai);
           setStoredElevenKey(eleven);
@@ -1393,10 +1414,11 @@ function SettingsModal({
           setKeyEdited(false);
           setForm({ reuse: next.reuse ?? defaultReuse, geminiKey: "", openaiKey: "", elevenKey: "", geminiModel: next.geminiModel, model: next.model, voiceId: next.voiceId, voiceModel: next.voiceModel });
           setSyncTime(next.syncedAt??"");
-          setConfigNotice(action==="sync"?"Đã đồng bộ và lưu cấu hình. Các khóa API trên máy được giữ nguyên.":"Đã nhập và lưu cấu hình. Các API keys không có trong file được giữ nguyên.");
+          const skipped=next.skipped;
+          setConfigNotice(action==="sync"?"Đã đồng bộ và lưu cấu hình. Các khóa API trên máy được giữ nguyên.":"Đã nhập và lưu cấu hình."+(skipped?.length?" Giữ nguyên mục chưa có trên máy: "+skipped.join(", ")+".":""));
         }
       }
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setError((e as Error).message.replace(/^Error invoking remote method .*?Error: /,"")); }
     finally { setSaving(false);setSyncing(false); }
   }
   return (
@@ -1442,33 +1464,22 @@ function SettingsModal({
           }}
         >
           <fieldset disabled={busy || saving}>
-            <AppUpdates/>
-            <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
-            <div className="export-actions settings-drive-actions">
-              <button type="button" className="secondary" disabled={driveConnecting} onClick={async()=>{
-                if(!api)return;
-                setDriveConnecting(true);
-                try {
-                  const connected=await api.googleBrief(driveConnected?"disconnect":"connect");
-                  setDriveConnected(connected);
-                  setConfigNotice(connected?"Đã kết nối Google Drive.":"Đã ngắt kết nối Google Drive.");
-                } catch(error) { setConfigNotice((error as Error).message); }
-                finally { setDriveConnecting(false); }
-              }}>{driveConnecting?"Đang kết nối…":driveConnected?"Ngắt kết nối Google Drive":"Kết nối Google Drive"}</button>
-            </div>
             <div className="config-transfer">
-              <strong>Sao lưu / khôi phục config</strong>
-              <p className="muted">Quy tắc dùng lại footage, model AI, Voice ID và voice model. Xuất theo các giá trị trong biểu mẫu; nhập sẽ áp dụng và lưu ngay.</p>
-              <label className="script-switch-row">
-                <span>Kèm API keys khi xuất (file sẽ chứa khóa dạng văn bản)</span>
-                <span className="script-switch"><input type="checkbox" role="switch" checked={includeKeys} onChange={e => setIncludeKeys(e.target.checked)} /><span className="script-switch-track" aria-hidden="true" /></span>
-              </label>
+              <strong>Cấu hình toàn ứng dụng</strong>
+              <p className="muted">Bao gồm AI, giọng đọc, quy tắc dựng, mã cảnh, thư mục và thiết lập video hiện tại. Dự án, tệp media và phiên đăng nhập được giữ riêng.</p>
+              <details>
+                <summary>Khóa API và cấu hình YouTube, TikTok</summary>
+                <label>Mật khẩu mã hóa
+                  <input type="password" autoComplete="off" maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Tối thiểu 8 ký tự"/>
+                </label>
+                <small>Để trống khi xuất để bỏ qua khóa. Khi nhập file có khóa, dùng cùng mật khẩu.</small>
+              </details>
               <div className="export-actions">
                 <button type="button" className="secondary" onClick={() => transferConfig("export")}><Download size={16} /> Xuất config</button>
                 <button type="button" className="secondary" onClick={() => transferConfig("import")}><Upload size={16} /> Nhập config</button>
               </div>
-              <div className="cloud-config">
-                <strong>Đồng bộ từ cloud</strong>
+              <details className="cloud-config">
+                <summary>Đồng bộ từ cloud</summary>
                 <label>Google Docs hoặc file JSON trên Google Drive
                   <input type="url" value={cloudUrl} onChange={e=>setCloudUrl(e.target.value)} placeholder="https://docs.google.com/…" />
                 </label>
@@ -1482,8 +1493,23 @@ function SettingsModal({
                 </div>
                 {syncTime && cloudUrl===status?.cloudSource && <small>Lần đồng bộ gần nhất · {new Date(syncTime).toLocaleString("vi-VN")}</small>}
                 <details><summary>Xem JSON mẫu</summary><pre>{cloudSample}</pre></details>
-              </div>
+              </details>
               {configNotice && <p role="status">{configNotice}</p>}
+              {error && <div role="alert" className="alert error">{error}</div>}
+            </div>
+            <AppUpdates key={revision}/>
+            <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
+            <div className="export-actions settings-drive-actions">
+              <button type="button" className="secondary" disabled={driveConnecting} onClick={async()=>{
+                if(!api)return;
+                setDriveConnecting(true);
+                try {
+                  const connected=await api.googleBrief(driveConnected?"disconnect":"connect");
+                  setDriveConnected(connected);
+                  setConfigNotice(connected?"Đã kết nối Google Drive.":"Đã ngắt kết nối Google Drive.");
+                } catch(error) { setConfigNotice((error as Error).message); }
+                finally { setDriveConnecting(false); }
+              }}>{driveConnecting?"Đang kết nối…":driveConnected?"Ngắt kết nối Google Drive":"Kết nối Google Drive"}</button>
             </div>
             <label>
               OpenAI API key{" "}
@@ -1555,7 +1581,6 @@ function SettingsModal({
                 ? "Khóa được mã hóa bằng Electron safeStorage trên thiết bị này."
                 : "Nếu hệ điều hành không hỗ trợ mã hóa, khóa chỉ được giữ trong phiên."}
             </div>
-            {error && <div className="alert error">{error}</div>}
             <button type="submit" className="primary">
               {saving ? (
                 <LoaderCircle size={17} className="spin" />
