@@ -12,6 +12,7 @@ export interface PublishAttempt {
 }
 export interface PublishPost extends PostEdit {
   id:string;projectId:string;projectName:string;createdAt:string;draftPath:string;
+  bundle?:string;
   thumbnail?:string;video?:{path:string;size:number;mtimeMs:number;duration:number;width:number;height:number;hash:string;fps:number;codec:string};
   attempts:PublishAttempt[];
 }

@@ -135,6 +135,8 @@ export interface Settings {
 export interface SettingsStatus {
   defaults?:Partial<Project>;
   cloudSource?:string; syncedAt?:string;
+  driveConfig?:{link:string;updated:string;publisher:boolean};
+  googleDesktop?:boolean;
   reuse?:ReusePolicy;
   geminiConfigured: boolean;
   geminiModel: string;
@@ -166,6 +168,8 @@ export interface StudioApi {
   updateApp(action:"status"|"choose"|"check"|"install"|"clear",version?:string):Promise<UpdateState>;
   readBrief(link?:string):Promise<BriefSource|undefined>;
   droppedSourcePath(file: File): string;
+  onGoogleLogin(callback:(waiting:boolean)=>void):()=>void;
+  cancelGoogleLogin():Promise<boolean>;
   googleBrief(action:"connect"|"disconnect"|"status"):Promise<boolean>;
   editStockLabels(files:string[],add:import("./stock-labels").StockLabel[],remove:import("./stock-labels").StockLabel[]):Promise<void>;
   setStockRemoved(files:string[],removed:boolean):Promise<void>;
@@ -196,6 +200,7 @@ export interface StudioApi {
   brandDefaults(): Promise<Pick<Project, "logo" | "outro" | "outroDurationMs">>;
   libraryAudio(kind?: "music"|"sfx"):Promise<import("./mix").AudioItem[]>;
   previewCover(p:Project):Promise<string>;
+  exportPost(p:Project):Promise<{folder:string;stem:string}|undefined>;
   analyzeThumbnail(input:import("./thumbnail").ThumbInput):Promise<import("./thumbnail").Concept & {scene?:number}>;
   matchThumbnailScenes(project:Project,query:string,frames:{file:string;seconds:number}[]):Promise<number[]>;
   thumbnailBackground(project:Project,concept:import("./thumbnail").Concept|undefined,source?:{file:string;seconds:number},refresh?:boolean):Promise<string>;
@@ -209,9 +214,10 @@ export interface StudioApi {
   settings(): Promise<SettingsStatus>;
   savedOpenAIKey(): Promise<string>;
   savedElevenLabsKey(): Promise<string>;
-  saveSettings(settings: Settings): Promise<SettingsStatus>;
+  saveSettings(settings: Settings,project?:Project): Promise<SettingsStatus|undefined>;
   exportSettings(settings:Settings,password:string,project:Project,cloudSource:string):Promise<string|undefined>;
   syncSettings(link:string):Promise<SettingsStatus>;
+  driveSettings(action:"push"|"pull"|"check"|"stop",project?:Project,settings?:Settings):Promise<ConfigImport|undefined>;
   importSettings(password:string):Promise<ConfigImport|undefined>;
   analyze(project: Project, persist?: boolean): Promise<Project>;
   discussPlan(project:Project,message:string,reference?:string):Promise<PlanChat & {intent?:"chat"|"plan"}>;

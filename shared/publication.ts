@@ -6,6 +6,11 @@ function shorten(s:string,n:number){
   if(s.length<=n)return s;
   return s.slice(0,n-1).replace(/\s+\S*$/,"")+"…";
 }
+export function postFileName(title:string,id:string){
+  const safe=title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g," ").replace(/\s+/g," ").slice(0,72).trim()||"Video";
+  return "HBG - "+safe+" - "+id.slice(0,8).toUpperCase();
+}
+
 export function publication(p:Project){
   const highlights=(p.scenePlan??[]).map(r=>compact(titleOnly(r.onScreen||""))).filter(Boolean);
   const voice=compact(p.beats.map(b=>b.voice).join(" ") || (p.scenePlan??[]).map(r=>r.voice).join(" "));

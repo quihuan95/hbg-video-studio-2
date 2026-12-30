@@ -24,6 +24,12 @@ const api: StudioApi = {
   updateApp:(action,version)=>ipcRenderer.invoke("app:update",action,version),
   readBrief:link=>ipcRenderer.invoke("brief:read",link),
   droppedSourcePath: file=>webUtils.getPathForFile(file),
+  onGoogleLogin:callback=>{
+    const listener=(_:unknown,waiting:boolean)=>callback(waiting);
+    ipcRenderer.on("brief:google-login",listener);
+    return ()=>ipcRenderer.removeListener("brief:google-login",listener);
+  },
+  cancelGoogleLogin:()=>ipcRenderer.invoke("brief:cancel-google"),
   googleBrief:action=>ipcRenderer.invoke("brief:google",action),
   editStockLabels: (files,add,remove) => ipcRenderer.invoke("assets:labels",files,add,remove),
   setStockRemoved: (files,removed) => ipcRenderer.invoke("assets:stock-removed",files,removed),
@@ -53,6 +59,7 @@ const api: StudioApi = {
   selectFile: (k) => ipcRenderer.invoke("assets:select", k),
   brandDefaults: () => ipcRenderer.invoke("assets:brand-defaults"),
   libraryAudio: kind => ipcRenderer.invoke("sound:library",kind),
+  exportPost:p=>ipcRenderer.invoke("publication:export",p),
   previewCover:p=>ipcRenderer.invoke("publication:cover",p),
   analyzeThumbnail:input=>ipcRenderer.invoke("thumbnail:analyze",input),
   matchThumbnailScenes:(project,query,frames)=>ipcRenderer.invoke("thumbnail:match",project,query,frames),
@@ -67,8 +74,9 @@ const api: StudioApi = {
   settings: () => ipcRenderer.invoke("settings:get"),
   savedOpenAIKey: () => ipcRenderer.invoke("settings:openai-key"),
   savedElevenLabsKey: () => ipcRenderer.invoke("settings:elevenlabs-key"),
-  saveSettings: (s) => ipcRenderer.invoke("settings:save", s),
+  saveSettings: (s,p) => ipcRenderer.invoke("settings:save", s,p),
   exportSettings: (s,password,project,cloudSource) => ipcRenderer.invoke("settings:export",s,password,project,cloudSource),
+  driveSettings:(action,project,settings)=>ipcRenderer.invoke("settings:drive",action,project,settings),
   syncSettings:link=>ipcRenderer.invoke("settings:sync",link),
   importSettings: password => ipcRenderer.invoke("settings:import",password),
   analyze: (p, persist) => ipcRenderer.invoke("job:analyze", p, persist),

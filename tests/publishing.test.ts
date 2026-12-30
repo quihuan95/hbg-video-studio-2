@@ -1,11 +1,19 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {postFileName} from "../shared/publication";
 import {matchExport} from "../shared/video-match";
 import {tiktokChunks,validateSend,sendSchema,type PublishPost,type PublishAccount,type SendPost,type CreatorInfo} from "../shared/publishing";
 const account:PublishAccount={id:"tiktok:1",name:"Channel",platform:"tiktok"};
 const post:PublishPost={id:"abcbbe4d-9a11-4569-aec3-9ef82dba580e",projectId:"project",projectName:"First export",createdAt:"",draftPath:"",title:"Title",description:"Description",caption:"Caption",attempts:[],video:{path:"file.mp4",size:100,mtimeMs:0,duration:60,width:1080,height:1920,hash:"fixture",fps:30,codec:"h264"}};
 const input:SendPost={postId:post.id,accountId:account.id,privacy:"SELF_ONLY",consent:true,madeForKids:false,synthetic:false,comment:false,duet:false,stitch:false,ownBrand:false,paidBrand:false,coverMs:0};
 const creator:CreatorInfo={creator_nickname:"Channel",creator_username:"channel",privacy_level_options:["SELF_ONLY"],max_video_post_duration_sec:60,comment_disabled:true,duet_disabled:true,stitch_disabled:true};
+test("publication names are valid for Windows and a same-folder bundle wins over a title collision",()=>{
+  const name=postFileName("Hạ Long: 2026 / Gala",post.id);
+  assert.equal(name,"HBG - Hạ Long 2026 Gala - ABCBBE4D");
+  const other={...post,id:"00000000-0000-4000-8000-000000000000",bundle:"Y:/exports/First export"};
+  assert.equal(matchExport("Y:/exports/First export.mp4",[post,other]),other.id);
+});
+
 test("folder matching uses exact export IDs/names and rejects ambiguous exports",()=>{
   assert.equal(matchExport("Y:/nested/First_export.mp4",[post]),post.id);
   assert.equal(matchExport("Y:/nested/final-abcbbe4d.mp4",[post]),post.id);

@@ -45,7 +45,7 @@ test("cloud JSON only changes supplied public settings and accepts a public back
 });
 
 
-import {exportAppConfig,importAppConfig,preferences} from "../electron/app-config";
+import {exportAppConfig,importAppConfig,preferences,exportDriveConfig,importDriveConfig} from "../electron/app-config";
 import {createProject} from "../shared/types";
 test("app backup restores settings and encrypted channel clients without project content",async()=>{
   const project={...createProject(),title:"private project",exportMode:"mp4" as const};
@@ -71,4 +71,26 @@ test("app backup restores settings and encrypted channel clients without project
   assert.equal(publicImport.settings.openaiKey,"local-key");
   assert.equal(publicImport.clients,undefined);
   assert.equal((await importAppConfig(JSON.stringify(exportConfig(settings,false)),local,"")).settings.openaiKey,"local-key");
+});
+
+test("Drive encrypts the entire backup including OAuth Desktop and verifies before import",async()=>{
+  const google={client_id:"test.apps.googleusercontent.com",client_secret:"test-desktop-secret"};
+  const clients={tiktok:{clientKey:"client-id",clientSecret:"test-client-secret"}};
+  const options={preferences:preferences.parse(createProject()),cloudSource:"",rules:"private rules",
+    folders:{capcut:"",video:"",updates:""},catalog:{rows:[],groups:[]}};
+  const plain=await exportAppConfig(settings,options,clients,"");
+  const password="1a".repeat(32);
+  const text=await exportDriveConfig(plain,settings,clients,google,password);
+  for(const value of [google.client_id,google.client_secret,settings.openaiKey,settings.geminiKey,settings.elevenKey,
+    clients.tiktok.clientSecret,settings.model,options.rules,password])assert.ok(!text.includes(value));
+  await assert.rejects(importDriveConfig(text,settings,"2b".repeat(32)),/Không mở được cấu hình/);
+  const tampered=JSON.parse(text);
+  tampered.encrypted.data=tampered.encrypted.data.replace(/^./,(c:string)=>c==="0"?"1":"0");
+  await assert.rejects(importDriveConfig(JSON.stringify(tampered),settings,password),/Không mở được cấu hình/);
+  const loaded=await importDriveConfig(text,settings,password);
+  assert.deepEqual(loaded.google,google);
+  assert.deepEqual(loaded.clients,clients);
+  assert.equal(loaded.settings.openaiKey,settings.openaiKey);
+  assert.equal(loaded.options.rules,options.rules);
+  assert.equal((await importAppConfig(JSON.stringify(await exportAppConfig(settings,options,clients,password,google)),settings,password)).google?.client_secret,google.client_secret);
 });

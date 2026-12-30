@@ -1,3 +1,4 @@
+import {version} from "../package.json";
 import {AppUpdates} from "./AppUpdates";
 import {PublishingView} from "./PublishingView";
 import { FeedbackDialog } from "./FeedbackDialog";
@@ -82,7 +83,13 @@ const tabs = ["Thiết lập", "Footage", "Kịch bản", "Nhận xét", "Xuất
 
 import { withBrand } from "../shared/video";
 
-function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
+function PublishPanel({p,edit,run}:{p:Project;edit:(patch:Partial<Project>)=>void;run:(work:()=>Promise<void>)=>Promise<void>}){
+  const [exported,setExported]=useState<{folder:string;stem:string}>();
+  const [copied,setCopied]=useState(false);
+  async function exportPost(){
+    const result=await api!.exportPost(p);
+    if(result){setExported(result);setCopied(false);}
+  }
   const {title,description}=publication(p);
   return <section className="publish-panel">
     <div className="post-fields">
@@ -91,7 +98,17 @@ function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
           onClick={()=>edit({postTitle:undefined,postDescription:undefined})}>Dùng bản tự động</button></div>
       <label>Tiêu đề<input value={title} maxLength={160} onChange={e=>edit({postTitle:e.target.value})}/></label>
       <label>Mô tả<textarea rows={5} value={description} maxLength={5000} onChange={e=>edit({postDescription:e.target.value})}/></label>
-      <small>Ảnh {p.thumbnail?"PNG":"JPG"} và nội dung TXT được lưu cạnh MP4 hoặc trong thư mục draft CapCut.</small>
+      <button type="button" className="secondary" disabled={!title.trim()} onClick={()=>run(exportPost)}>
+        <Download size={16}/>Xuất thumbnail &amp; nội dung
+      </button>
+      {exported?<div className="post-export-result" role="status">
+        <small>Đã lưu ảnh và TXT tại {exported.folder}</small>
+        <strong>Xuất video CapCut vào cùng thư mục với tên {exported.stem}.mp4</strong>
+        <button type="button" className="text-button" onClick={()=>run(async()=>{
+          await navigator.clipboard.writeText(exported.stem);
+          setCopied(true);
+        })}>{copied?"Đã sao chép":"Sao chép tên video"}</button>
+      </div>:<small>Chọn thư mục để lưu ảnh và TXT. Khi xuất MP4 từ CapCut, dùng cùng tên để app tự ghép.</small>}
     </div>
   </section>;
 }
@@ -662,7 +679,7 @@ function App() {
           <img className="brand-logo" src={new URL("./assets/hbg-sidebar-logo.png", import.meta.url).href} alt="The HBG Shorts Studio" />
         </div>
         <div className="workspace-label">
-          WORKSPACE <span>V0.1</span>
+          WORKSPACE <span>V{version}</span>
         </div>
         <nav>
           <button
@@ -1187,7 +1204,7 @@ function App() {
                           Thử lại dựng và xuất
                         </button>}
                         <ThumbnailStudio key={project.id} project={project} run={run} apply={patch=>setProject(prev=>({...prev,...patch}))}/>
-                        <PublishPanel p={project} edit={patch=>setProject(prev=>({...prev,...patch}))}/>
+                        <PublishPanel key={"post-"+project.id} p={project} run={run} edit={patch=>setProject(prev=>({...prev,...patch}))}/>
                         <div className="export-actions">
 
                           <button
@@ -1478,27 +1495,13 @@ function SettingsModal({
   const [configNotice, setConfigNotice] = useState("");
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveConnecting, setDriveConnecting] = useState(false);
+  const [waitingForDrive,setWaitingForDrive]=useState(false);
+  useEffect(()=>api?.onGoogleLogin?.(setWaitingForDrive),[]);
   useEffect(()=>{void api?.googleBrief("status").then(setDriveConnected).catch(()=>{});},[]);
   const [password,setPassword]=useState("");
   const [revision,setRevision]=useState(0);
-  const [storedKey, setStoredKey] = useState("");
-  const [keyEdited, setKeyEdited] = useState(false);
-  const [storedElevenKey, setStoredElevenKey] = useState("");
-  const [elevenKeyEdited, setElevenKeyEdited] = useState(false);
-  useEffect(() => {
-    let mounted = true;
-    if (!api) return;
-    Promise.all([api.savedOpenAIKey(), api.savedElevenLabsKey()]).then(([openai, eleven]) => {
-      if (mounted) {
-        setStoredKey(openai);
-        setStoredElevenKey(eleven);
-      }
-    }).catch(() => {
-      if (mounted) setError("Không đọc được khóa API đã lưu.");
-    });
-    return () => { mounted = false; };
-  }, []);
-  async function transferConfig(action: "export" | "import" | "sync") {
+  const [advanced,setAdvanced]=useState(false);
+  async function transferConfig(action: "export" | "import" | "sync" | "push" | "pull" | "stop" | "check") {
     setSyncing(action==="sync");
     setSaving(true); setError(""); setConfigNotice("");
     try {
@@ -1507,24 +1510,36 @@ function SettingsModal({
         const file = await api.exportSettings(form,password,project,cloudUrl);
         if (file) {setPassword("");setConfigNotice(`Đã xuất cấu hình: ${file}`);}
       } else {
-        const next:ConfigImport|undefined = action==="sync"?await api.syncSettings(cloudUrl):await api.importSettings(password);
+        const driveAction=action==="push"||action==="pull"||action==="stop"||action==="check";
+        if(action==="check"&&(form.openaiKey||form.elevenKey||form.geminiKey||form.model!==status?.model||
+          form.voiceId!==status?.voiceId||form.voiceModel!==status?.voiceModel||form.geminiModel!==status?.geminiModel||
+          JSON.stringify(form.reuse)!==JSON.stringify(status?.reuse??defaultReuse))){
+          throw new Error("Bạn đang chỉnh cấu hình. Lưu hoặc đóng cài đặt trước khi nhận bản mới từ Drive.");
+        }
+        const next:ConfigImport|undefined = action==="check"?await api.driveSettings("check"):
+          driveAction?await api.driveSettings(action,project,form):
+          action==="sync"?await api.syncSettings(cloudUrl):await api.importSettings(password);
+        if(action==="check"&&!next)setConfigNotice("Cấu hình Drive đã là bản mới nhất.");
         if (next) {
           saved(next);
+          if(driveAction){
+            setDriveConnected(await api.googleBrief("status"));
+            if(action==="stop"){setConfigNotice("Đã dừng đồng bộ trên máy này.");return;}
+          }
           if(action==="import")setPassword("");
           if(next.preferences){
             await restored(next.preferences);
-            setRevision(n=>n+1);
+            if(action!=="check")setRevision(n=>n+1);
             setCloudUrl(next.cloudSource??"");
           }
-          const [openai, eleven] = await Promise.all([api.savedOpenAIKey(), api.savedElevenLabsKey()]);
-          setStoredKey(openai);
-          setStoredElevenKey(eleven);
-          setElevenKeyEdited(false);
-          setKeyEdited(false);
           setForm({ reuse: next.reuse ?? defaultReuse, geminiKey: "", openaiKey: "", elevenKey: "", geminiModel: next.geminiModel, model: next.model, voiceId: next.voiceId, voiceModel: next.voiceModel });
           setSyncTime(next.syncedAt??"");
           const skipped=next.skipped;
-          setConfigNotice(action==="sync"?"Đã đồng bộ và lưu cấu hình. Các khóa API trên máy được giữ nguyên.":"Đã nhập và lưu cấu hình."+(skipped?.length?" Giữ nguyên mục chưa có trên máy: "+skipped.join(", ")+".":""));
+          const message=action==="push"?"Đã tải cấu hình lên Drive. Các máy khác dùng cùng tài khoản Google để nhận.":
+            action==="check"?"Đã nhận cấu hình mới từ Google Drive.":
+            action==="pull"?"Đã nhận cấu hình. Bấm Kiểm tra cập nhật để nhận các bản mới.":
+            action==="sync"?"Đã đồng bộ và lưu cấu hình. Các khóa API trên máy được giữ nguyên.":"Đã nhập và lưu cấu hình.";
+          setConfigNotice(message+(skipped?.length?" Giữ nguyên mục chưa có trên máy: "+skipped.join(", ")+".":""));
         }
       }
     } catch (e) { setError((e as Error).message.replace(/^Error invoking remote method .*?Error: /,"")); }
@@ -1540,7 +1555,6 @@ function SettingsModal({
       >
         <div className="modal-header">
           <div>
-            <div className="eyebrow">MAKE IT YOURS</div>
             <h2 id="settings-title">Cài đặt ứng dụng</h2>
           </div>
           <button
@@ -1552,10 +1566,14 @@ function SettingsModal({
             <X size={20} />
           </button>
         </div>
-        <fieldset disabled={busy || saving}>{children}</fieldset>
-        <p className="muted">
-          Các ô OpenAI và ElevenLabs hiển thị khóa đang lưu trên máy này.
-        </p>
+        {waitingForDrive&&<div className="drive-wait" role="status">
+          <span>Hoàn tất đăng nhập trong trình duyệt. Nếu đã đóng cửa sổ, hãy hủy và thử lại.</span>
+          <button type="button" className="secondary" onClick={async()=>{
+            try{
+              if(await api!.cancelGoogleLogin())setConfigNotice("Đã hủy đăng nhập. Bấm lại để mở trình duyệt.");
+            }catch(e){setError((e as Error).message);}
+          }}>Hủy đăng nhập</button>
+        </div>}
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -1563,7 +1581,9 @@ function SettingsModal({
             setError("");
             try {
               if (!api) throw new Error("Cần mở ứng dụng Electron.");
-              saved(await api.saveSettings(form));
+              const next=await api.saveSettings(form,project);
+              if(!next)return;
+              saved(next);
               close();
             } catch (e) {
               setError((e as Error).message);
@@ -1573,22 +1593,42 @@ function SettingsModal({
           }}
         >
           <fieldset disabled={busy || saving}>
-            <div className="config-transfer">
-              <strong>Cấu hình toàn ứng dụng</strong>
-              <p className="muted">Bao gồm AI, giọng đọc, quy tắc dựng, mã cảnh, thư mục và thiết lập video hiện tại. Dự án, tệp media và phiên đăng nhập được giữ riêng.</p>
-              <details>
-                <summary>Khóa API và cấu hình YouTube, TikTok</summary>
+            <div className="config-transfer settings-profile">
+              <strong>Cấu hình Google Drive</strong>
+              {status?.driveConfig?<small>
+                {status.driveConfig.publisher?"Máy chính":"Máy nhận"} · Đồng bộ lần cuối {new Date(status.driveConfig.updated).toLocaleString("vi-VN")}
+              </small>:<>
+                <small>Dùng tài khoản Google của máy chính để nhận cấu hình.</small>
+                <button type="button" className="primary"
+                  onClick={()=>transferConfig("pull")}><Download size={16}/>Nhận cấu hình</button>
+              </>}
+              {configNotice&&<p role="status">{configNotice}</p>}
+              {error&&<div role="alert" className="alert error">{error}</div>}
+            </div>
+            <AppUpdates key={revision} advanced={advanced} checkDrive={status?.driveConfig?()=>transferConfig("check"):undefined}/>
+            <details className="settings-advanced" onToggle={e=>setAdvanced(e.currentTarget.open)}>
+              <summary>Cài đặt nâng cao</summary>
+              <details className="project-settings-section">
+                <summary>Quản lý cấu hình Drive</summary>
+                {status?.driveConfig&&<button type="button" className="text-button"
+                  onClick={()=>transferConfig("stop")}>Dừng đồng bộ</button>}
+                <button type="button" className="secondary"
+                  onClick={()=>transferConfig("push")}><Upload size={16}/>Tải lên Drive</button>
+                <small>Máy chính cập nhật file Drive khi bấm Lưu cấu hình.</small>
+              </details>
+              <details className="project-settings-section">
+                <summary>Nhập và xuất file cấu hình</summary>
                 <label>Mật khẩu mã hóa
                   <input type="password" autoComplete="off" maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Tối thiểu 8 ký tự"/>
                 </label>
                 <small>Để trống khi xuất để bỏ qua khóa. Khi nhập file có khóa, dùng cùng mật khẩu.</small>
-              </details>
               <div className="export-actions">
                 <button type="button" className="secondary" onClick={() => transferConfig("export")}><Download size={16} /> Xuất config</button>
                 <button type="button" className="secondary" onClick={() => transferConfig("import")}><Upload size={16} /> Nhập config</button>
               </div>
+              </details>
               <details className="cloud-config">
-                <summary>Đồng bộ từ cloud</summary>
+                <summary>Đồng bộ thiết lập từ Google Docs hoặc JSON</summary>
                 <label>Google Docs hoặc file JSON trên Google Drive
                   <input type="url" value={cloudUrl} onChange={e=>setCloudUrl(e.target.value)} placeholder="https://docs.google.com/…" />
                 </label>
@@ -1603,10 +1643,7 @@ function SettingsModal({
                 {syncTime && cloudUrl===status?.cloudSource && <small>Lần đồng bộ gần nhất · {new Date(syncTime).toLocaleString("vi-VN")}</small>}
                 <details><summary>Xem JSON mẫu</summary><pre>{cloudSample}</pre></details>
               </details>
-              {configNotice && <p role="status">{configNotice}</p>}
-              {error && <div role="alert" className="alert error">{error}</div>}
-            </div>
-            <AppUpdates key={revision}/>
+              {children}
             <ReuseRules value={form.reuse} update={patch=>setForm(prev=>({...prev,reuse:{...prev.reuse,...patch}}))}/>
             <div className="export-actions settings-drive-actions">
               <button type="button" className="secondary" disabled={driveConnecting} onClick={async()=>{
@@ -1620,18 +1657,18 @@ function SettingsModal({
                 finally { setDriveConnecting(false); }
               }}>{driveConnecting?"Đang kết nối…":driveConnected?"Ngắt kết nối Google Drive":"Kết nối Google Drive"}</button>
             </div>
+            <details className="project-settings-section">
+              <summary>API và giọng đọc</summary>
             <label>
               OpenAI API key{" "}
               <span className="configured">
                 {status?.openaiConfigured ? "Đã cấu hình" : "Chưa cấu hình"}
               </span>
               <input
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={keyEdited ? form.openaiKey : storedKey}
+                type="password"
+                autoComplete="new-password"
+                value={form.openaiKey}
                 onChange={(e) => {
-                  setKeyEdited(true);
                   setForm({ ...form, openaiKey: e.target.value });
                 }}
                 placeholder="Để trống để giữ khóa hiện tại"
@@ -1651,12 +1688,10 @@ function SettingsModal({
                 {status?.elevenConfigured ? "Đã cấu hình" : "Chưa cấu hình"}
               </span>
               <input
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={elevenKeyEdited ? form.elevenKey : storedElevenKey}
+                type="password"
+                autoComplete="new-password"
+                value={form.elevenKey}
                 onChange={(e) => {
-                  setElevenKeyEdited(true);
                   setForm({ ...form, elevenKey: e.target.value });
                 }}
                 placeholder="Để trống để giữ khóa hiện tại"
@@ -1690,6 +1725,7 @@ function SettingsModal({
                 ? "Khóa được mã hóa bằng Electron safeStorage trên thiết bị này."
                 : "Nếu hệ điều hành không hỗ trợ mã hóa, khóa chỉ được giữ trong phiên."}
             </div>
+            </details>
             <button type="submit" className="primary">
               {saving ? (
                 <LoaderCircle size={17} className="spin" />
@@ -1698,6 +1734,7 @@ function SettingsModal({
               )}
               Lưu cấu hình
             </button>
+            </details>
           </fieldset>
         </form>
       </section>

@@ -79,23 +79,31 @@ export async function coverFor(p:Project,cache:string,check:(file:string)=>strin
   return job;
 }
 
-export async function writePost(p:Project,cover:string|undefined,folder:string,stem:string){
+export async function writePostFiles(p:Project,cover:string|undefined,folder:string,stem:string){
   const {title,description}=publication(p);
-  const suffix=randomUUID().slice(0,8);
-  const base=path.join(folder,stem);
-  const caption=base+".txt";
-  await fs.writeFile(caption,title+"\n\n"+description+"\n",{flag:"wx"}).catch(error=>{
-    if(error.code!=="EEXIST")throw error;
-    return fs.writeFile(base+"-"+suffix+".txt",title+"\n\n"+description+"\n",{flag:"wx"});
-  });
-  if(!cover)return "";
-  const extension=path.extname(cover).toLowerCase()===".png"?".png":".jpg";
-  const image=base+extension;
-  try{await fs.copyFile(cover,image,constants.COPYFILE_EXCL);return image;}
-  catch(error){
-    if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
-    const next=base+"-"+suffix+extension;
-    await fs.copyFile(cover,next,constants.COPYFILE_EXCL);
-    return next;
+  const extension=cover&&path.extname(cover).toLowerCase()===".png"?".png":".jpg";
+  for(let attempt=0;attempt<5;attempt++){
+    const base=path.join(folder,attempt?stem+"-"+randomUUID().slice(0,8):stem);
+    const caption=base+".txt";
+    const image=cover?base+extension:"";
+    const written:string[]=[];
+    try{
+      if(cover){
+        await fs.copyFile(cover,image,constants.COPYFILE_EXCL);
+        written.push(image);
+      }
+      const handle=await fs.open(caption,"wx");
+      written.push(caption);
+      try{await handle.writeFile(title+"\n\n"+description+"\n");}finally{await handle.close();}
+      return {base,caption,image};
+    }catch(error){
+      for(const file of written)await fs.rm(file,{force:true});
+      if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
+    }
   }
+  throw new Error("Không tìm được tên file trống trong thư mục đã chọn.");
+}
+
+export async function writePost(p:Project,cover:string|undefined,folder:string,stem:string){
+  return (await writePostFiles(p,cover,folder,stem)).image;
 }

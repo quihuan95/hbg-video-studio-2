@@ -58,7 +58,8 @@ import { validateUniqueScenes } from "../shared/unique-scenes";
 import { applyPlaceholders } from "../shared/placeholders";
 import { framingFilter } from "../shared/framing";
 import { readCloudSettings, mergeSettings } from "./config";
-import {exportAppConfig,importAppConfig,preferences} from "./app-config";
+import {exportAppConfig,importAppConfig,preferences,googleDesktop,exportDriveConfig,importDriveConfig} from "./app-config";
+import * as drive from "./drive-config";
 import { createJsx } from "./jsx-export";
 import { projectShots,analysisCounts,optionsSchema, PIPELINE } from "../shared/analyzer";
 import {localBrief,googleDocument,googleConfig,parseGoogleLink} from "./brief-reader";
@@ -93,6 +94,12 @@ protocol.registerSchemesAsPrivileged([
 let win: BrowserWindow;
 let controller: AbortController | undefined;
 let cloudSource="";
+const driveState=z.object({
+  id:z.string().regex(/^[\w-]{10,200}$/),version:z.string(),digest:z.string(),
+  updated:z.string(),publisher:z.boolean().optional(),
+});
+let driveSync:z.infer<typeof driveState>|undefined;
+let syncingDrive=false;
 let defaults:Partial<Project>|undefined;
 let syncedAt="";
 let settings: Settings = {
@@ -1300,6 +1307,9 @@ async function persistSettings(next: Settings,source=cloudSource,at=syncedAt,pro
   const { model, geminiModel, voiceId, voiceModel, openaiKey, elevenKey, geminiKey } = next;
   await atomic(path.join(dataDir(), "settings.json"), {
     defaults:profile,cloudSource:source,syncedAt:at,reuse: next.reuse, model, geminiModel, voiceId, voiceModel,
+    drive: safeStorage.isEncryptionAvailable()?safeStorage.encryptString(JSON.stringify({
+      desktop:briefAuth.credentials(),refresh:briefAuth.refresh(),write:briefAuth.canWrite(),appData:briefAuth.canSync(),sync:driveSync,
+    })).toString("base64"):undefined,
     keys: safeStorage.isEncryptionAvailable()
       ? safeStorage.encryptString(JSON.stringify({ openaiKey, elevenKey, geminiKey })).toString("base64")
       : undefined,
@@ -1311,6 +1321,8 @@ async function persistSettings(next: Settings,source=cloudSource,at=syncedAt,pro
 function status() {
   return {
     defaults,cloudSource,syncedAt,reuse: settings.reuse,
+    googleDesktop:!!briefAuth.credentials(),
+    driveConfig:driveSync?{link:drive.linkFor(driveSync.id),updated:driveSync.updated,publisher:!!driveSync.publisher}:undefined,
     geminiConfigured: !!settings.geminiKey,
     geminiModel: settings.geminiModel,
     openaiConfigured: !!settings.openaiKey,
@@ -1376,6 +1388,11 @@ app
         voiceId: saved.voiceId,
         voiceModel: saved.voiceModel,
       };
+      if(safeStorage.isEncryptionAvailable()&&saved.drive){
+        const local=JSON.parse(safeStorage.decryptString(Buffer.from(saved.drive,"base64")));
+        driveSync=driveState.optional().parse(local.sync);
+        briefAuth.restore(googleDesktop.optional().parse(local.desktop),z.string().optional().parse(local.refresh),local.write===true,local.appData===true);
+      }
       if (safeStorage.isEncryptionAvailable() && saved.keys)
         Object.assign(
           settings,
@@ -1407,6 +1424,7 @@ app
     const appInfo = JSON.parse(await fs.readFile(path.resolve(__dirname, "../../package.json"), "utf8"));
     const publishing=new Publishing(path.join(dataDir(),"publishing"),grant,probe,args=>processFile(ffmpeg(),args));
     app.on("before-quit",event=>{
+      briefAuth.cancelConnection();
       if(publishing.uploading){event.preventDefault();dialog.showMessageBoxSync({type:"info",message:"Đang tải video lên nền tảng. Vui lòng đợi hoàn tất trước khi đóng ứng dụng."});}
     });
     handle("publishing:open-link",async raw=>{
@@ -1687,6 +1705,13 @@ app
       await fs.copyFile(source,result.filePath);
       return result.filePath;
     });
+    handle("publication:export",async raw=>{
+      checkReady();
+      const p=projectSchema.parse(raw);
+      const cover=await generateCover(p);
+      if(!cover)throw new Error("Tạo thumbnail hoặc thêm footage trước khi xuất nội dung.");
+      return publishing.exportPost(p,cover);
+    });
     handle("publication:cover",async raw=>{
       const file=await generateCover(projectSchema.parse(raw));
       if(!file)throw new Error("Chọn footage để tạo ảnh bìa.");
@@ -1851,20 +1876,25 @@ app
     });
     handle("settings:openai-key", () => settings.openaiKey);
     handle("settings:elevenlabs-key", () => settings.elevenKey);
-    handle("settings:save", async raw => {
+    handle("settings:save", async (raw,project) => {
       if (controller || shotAnalyzer?.busy) throw new Error("Hãy đợi tác vụ hiện tại hoàn tất trước khi đổi cấu hình.");
+      if(project&&driveSync?.publisher)return syncDrive("push",project,raw);
       return persistSettings(mergeSettings(settings, settingsSchema.parse(raw)));
     });
-    handle("settings:export", async (raw,password,project,source) => {
+    async function configSnapshot(raw:unknown,project:unknown,source:unknown,password=""){
       const current=mergeSettings(settings,settingsSchema.parse(raw));
-      const profile=preferences.parse({...project,brandApplied:true});
+      const profile={...preferences.parse(project),brandApplied:true};
       const snapshot=await publishing.configSnapshot();
       const config=await exportAppConfig(current,{
         preferences:profile,cloudSource:z.string().trim().parse(source),
         catalog:{groups:sceneGroups,rows:sceneLibrary.map(({footage,...row})=>row)},
         rules:await skills.globalRules(),
         folders:{capcut:await folderSetting(capCutPreference())||"",updates:(await folderSetting(updateConfig))?.folder||"",video:snapshot.library?.root||""},
-      },snapshot.clients,passwordInput.parse(password));
+      },snapshot.clients,password,briefAuth.credentials());
+      return {config,current,clients:snapshot.clients};
+    }
+    handle("settings:export", async (raw,password,project,source) => {
+      const {config}=await configSnapshot(raw,project,source,passwordInput.parse(password));
       const result=await dialog.showSaveDialog(win,{
         title:"Xuất cấu hình HBG Studio",defaultPath:"hbg-config.json",filters:[{name:"Config JSON",extensions:["json"]}],
       });
@@ -1879,6 +1909,9 @@ app
       const file=result.filePaths[0];
       if((await fs.stat(file)).size>4*1024*1024)throw new Error("File cấu hình vượt quá 4 MB.");
       const parsed=await importAppConfig(await fs.readFile(file,"utf8"),settings,passwordInput.parse(rawPassword));
+      return applyConfig(parsed);
+    });
+    async function applyConfig(parsed:Awaited<ReturnType<typeof importAppConfig>>,sync?:typeof driveSync){
       checkReady();
       if(!parsed.options)return persistSettings(parsed.settings);
       const {folders,catalog,rules,cloudSource:source}=parsed.options;
@@ -1931,6 +1964,10 @@ app
           await publishing.restoreConfig(nextLibrary,parsed.clients?{...previous.clients,...parsed.clients}:undefined);
           undo.push(()=>publishing.restoreConfig(library,parsed.clients?previous.clients:undefined));
         }
+        const priorSync=driveSync,priorGoogle=briefAuth.credentials(),priorRefresh=briefAuth.refresh(),priorWrite=briefAuth.canWrite(),priorAppData=briefAuth.canSync();
+        if(sync)driveSync=sync;
+        if(parsed.google)briefAuth.restore(parsed.google);
+        undo.push(async()=>{driveSync=priorSync;briefAuth.restore(priorGoogle,priorRefresh,priorWrite,priorAppData);});
         const next=await persistSettings(parsed.settings,source,source===cloudSource?syncedAt:"",profile);
         sceneLibrary=nextCatalog.rows;sceneGroups=nextCatalog.groups;
         return {...next,preferences:profile,skipped};
@@ -1938,17 +1975,82 @@ app
         for(const rollback of undo.reverse())await rollback();
         throw e;
       }
-    });
+    }
+    async function connectDrive(write:boolean,sync=false){
+      if(sync&&!briefAuth.credentials()){
+        const youtube=(await publishing.configSnapshot()).clients.youtube;
+        if(youtube)briefAuth.restore(googleDesktop.parse({client_id:youtube.clientKey,client_secret:youtube.clientSecret}));
+      }
+      let file:string|undefined;
+      if(!briefAuth.credentials()){
+        const result=await dialog.showOpenDialog(win,{title:"Chọn file JSON OAuth Client ID Desktop của Google Cloud",properties:["openFile"],filters:[{name:"Google OAuth Desktop",extensions:["json"]}]});
+        file=result.filePaths[0];
+        if(!file)return false;
+      }
+      win.webContents.send("brief:google-login",true);
+      try{
+        if(!await briefAuth.connectGoogle(file,write,sync))return false;
+      }finally{
+        if(!win.isDestroyed())win.webContents.send("brief:google-login",false);
+      }
+      await persistSettings(settings);
+      return true;
+    }
+    async function syncDrive(rawAction:unknown,project?:unknown,rawSettings?:unknown){
+      const action=z.enum(["push","pull","check","stop"]).parse(rawAction);
+      if(action==="check"&&!driveSync)return;
+      if(syncingDrive)throw new Error("Đang đồng bộ cấu hình Drive.");
+      checkReady();
+      if(!safeStorage.isEncryptionAvailable())throw new Error("Cần kho mã hóa Windows để lưu cấu hình Drive.");
+      syncingDrive=true;
+      try{
+        if(action==="stop"){
+          const old=driveSync;
+          driveSync=undefined;
+          try{return await persistSettings(settings);}catch(e){driveSync=old;throw e;}
+        }
+        const write=action==="push";
+        if((!briefAuth.canSync()||write&&!briefAuth.canWrite())&&!await connectDrive(write,true))return;
+        const token=await briefAuth.accessToken();
+        if(!token)throw new Error("Kết nối Google Drive để đồng bộ cấu hình.");
+        const remote=await drive.findConfig(token,driveSync?.id);
+        if(action==="check"&&remote&&remote.version===driveSync?.version)return;
+        if(action==="push"){
+          if(remote){
+            if(driveSync?.id!==remote.id||driveSync.version!==remote.version)
+              throw new Error("Drive đã có bản mới. Đồng bộ về máy trước khi cập nhật.");
+          }
+          const {config,current,clients}=await configSnapshot(rawSettings,project,cloudSource);
+          const key=await drive.configKey(token,!remote);
+          const text=await exportDriveConfig(config,current,clients,briefAuth.credentials()!,key);
+          checkReady();
+          const saved=await drive.uploadConfig(token,text,remote);
+          const old=driveSync;
+          driveSync={id:saved.id,version:saved.version,digest:drive.digest(text),updated:new Date().toISOString(),publisher:true};
+          try{return await persistSettings(current,cloudSource,syncedAt,config.preferences);}
+          catch(e){driveSync=old;throw e;}
+        }
+        const source=remote?.id;
+        if(!source)throw new Error("Chưa có cấu hình trong thư mục Drive. Hãy tải lên từ máy chính trước.");
+        const text=await drive.readConfig(source,token);
+        const digest=drive.digest(text);
+        if(action==="check"&&digest===driveSync?.digest)return;
+        const key=await drive.configKey(token,false);
+        const parsed=await importDriveConfig(text,settings,key);
+        const sync={id:source,version:remote.version,digest,updated:new Date().toISOString(),
+          publisher:driveSync?.id===source&&driveSync.publisher};
+        return applyConfig(parsed,sync);
+      }finally{syncingDrive=false;}
+    }
+    handle("settings:drive",syncDrive);
+    handle("brief:cancel-google",()=>briefAuth.cancelConnection());
     handle("job:analyze", (p, persist) => job(p, analyze,false,persist !== false));
     handle("assets:outro-info", (file) =>
       outroDuration(z.string().parse(file)),
     );
     handle("brief:google",async action=>{
-      if(action==="disconnect")briefAuth.disconnect();
-      if(action==="connect"){
-        const result=await dialog.showOpenDialog(win,{title:"Chọn file JSON OAuth Client ID Desktop của Google Cloud",properties:["openFile"],filters:[{name:"Google OAuth Desktop",extensions:["json"]}]});
-        if(result.filePaths[0])await briefAuth.connectGoogle(result.filePaths[0]);
-      }
+      if(action==="disconnect"){briefAuth.disconnect();await persistSettings(settings);}
+      if(action==="connect")await connectDrive(false);
       return briefAuth.connected();
     });
     handle("brief:read",async link=>{
@@ -2099,7 +2201,8 @@ app
       repairDuplicateFootage(p);
       stock.validate(p);
       const cover=await generateCover(p);
-      const destinationPath=draftPath ? await exportCapCut(p, draftPath,cover) : await createCapCut(p, await capCutRoot(),cover);
+      const destinationPath=draftPath ? await exportCapCut(p, draftPath,cover) :
+        await createCapCut(p,await capCutRoot(),cover,await publishing.pendingName(p.id));
       stock.record(p,"CapCut",destinationPath);
       try {await publishing.capture(p,destinationPath,cover);}
       catch {throw new Error(`Draft CapCut đã lưu tại ${destinationPath}, nhưng chưa lưu được bài đăng. Kiểm tra quyền ghi/ổ đĩa rồi xuất lại để tạo bài trong menu Đăng video.`);}

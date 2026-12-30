@@ -577,7 +577,11 @@ app.on("browser-window-created", (_event, window) => {
       process.env.LOCALAPPDATA=path.join(work,"empty-local");
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selectedRoot]});
       await clickText("button","Cài đặt ứng dụng");
-      await waitFor("document.querySelector('.modal .reuse-rules')");
+      await waitFor("document.querySelector('.modal .settings-advanced')");
+      assert.equal(await ui("document.querySelector('.modal .settings-advanced').open"),false);
+      assert.equal(await ui("document.querySelector('.settings-profile input[type=password]')"),null);
+      await ui("document.querySelector('.modal .settings-advanced summary').click()");
+      await ui("document.querySelector('.modal .project-settings-section:not(.project-appearance):has(.capcut-destination) summary').click()");
       await waitFor("document.querySelector('.modal')?.textContent.includes('GitHub Releases')");
       assert.equal((await call("updateApp","status")).current,app.getVersion());
       assert.equal(updateChecks,1);
@@ -585,7 +589,7 @@ app.on("browser-window-created", (_event, window) => {
       await waitFor("document.querySelector('.modal .config-transfer [role=alert]')?.textContent.includes('GitHub')");
       assert.equal(updateChecks,2);
       await waitFor("document.querySelectorAll('.capcut-destination button').length===2");
-      assert.ok(await ui("document.querySelector('.capcut-destination').getBoundingClientRect().top-document.querySelector('.reuse-rules').getBoundingClientRect().bottom>=15"));
+      assert.ok(await ui("document.querySelector('.capcut-destination').getBoundingClientRect().height>0"));
       await clickText(".capcut-destination button","Chọn thư mục");
       await waitFor("document.querySelector('.capcut-location')?.textContent.includes('selected-root')");
       assert.equal(await call("capCutRoot"),selectedRoot);

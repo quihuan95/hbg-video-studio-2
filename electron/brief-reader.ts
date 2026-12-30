@@ -47,7 +47,7 @@ export function parseGoogleLink(link:string){
 
 const needAccess="Không đọc được link. Kiểm tra quyền xem, kết nối Google hoặc tải file xuống rồi chọn từ máy.";
 async function download(url:string,headers:Record<string,string>={},maxBytes=limit){
-  const oversize=maxBytes===limit?tooBig:"Cấu hình vượt 1 MB.";
+  const oversize=maxBytes===limit?tooBig:"Cấu hình vượt "+(maxBytes/1048576)+" MB.";
   const signal=AbortSignal.timeout(25000);
   for(let hop=0;hop<5;hop++){
     const response=await fetch(url,{redirect:"manual",signal,headers});
@@ -141,7 +141,7 @@ export async function googleDocument(link:string,token?:string):Promise<BriefSou
   return {...await extractBrief(await download(base+"/"+id+"?alt=media&supportsAllDrives=true",headers),extension),name:meta.name};
 }
 
-export async function googleConfig(link:string,token?:string){
+export async function googleConfig(link:string,token?:string,maxBytes=1024*1024){
   const {kind,id,key}=parseGoogleLink(link);
   if(kind!=="document" && kind!=="file")throw new Error("Chọn Google Docs hoặc một file JSON trên Google Drive.");
   const resource=key?"&resourcekey="+key:"";
@@ -153,5 +153,5 @@ export async function googleConfig(link:string,token?:string){
     if(key)headers["X-Goog-Drive-Resource-Keys"]=id+"/"+key;
     url=base+"/"+id+(kind==="document"?"/export?mimeType=text%2Fplain":"?alt=media&supportsAllDrives=true");
   }
-  return (await download(url,headers,1024*1024)).toString("utf8");
+  return (await download(url,headers,maxBytes)).toString("utf8");
 }

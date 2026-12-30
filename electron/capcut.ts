@@ -1,6 +1,6 @@
 import {writePost} from "./publication";
 import {visualProject} from "../shared/scene-review";
-import {publication} from "../shared/publication";
+import {publication,postFileName} from "../shared/publication";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -66,12 +66,12 @@ async function copyMedia(p: Project, target: string) {
   return {paths,sounds};
 }
 
-export async function createCapCut(p: Project, root: string, cover?:string): Promise<string> {
+export async function createCapCut(p: Project, root: string, cover?:string,exportName?:string): Promise<string> {
   validateTimeline(p, !!p.voicePath);
   await fs.access(root);
   const id = randomUUID().toUpperCase();
-  const title = publication(p).title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").slice(0, 72).trim() || "Video";
-  const name = `HBG - ${title} - ${id.slice(0, 8)}`;
+  const name=exportName&&path.basename(exportName)===exportName&&exportName.startsWith("HBG - ")&&
+    !await fs.stat(path.join(root,exportName)).catch(()=>null)?exportName:postFileName(publication(p).title,id);
   const target = path.join(root, name);
   const timelineDir = path.join(target, "Timelines", id);
   const indexPath = path.join(root, "root_meta_info.json");

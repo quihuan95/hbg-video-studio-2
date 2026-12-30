@@ -19,7 +19,7 @@ export function PublishingView(){
     if(!api)return;
     api.list().then(initial=>{
       setState(initial);
-      if(initial.library?.needsScan)void run(()=>api.scanFolder(false));
+      if(initial.library&&api.scanFolder)void run(()=>api.scanFolder(false));
     }).catch(e=>setError(e.message));
   },[]);
   async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();}catch(e){setError((e as Error).message);}finally{await reload().catch(e=>setError(e.message));setBusy(false);}}
@@ -101,12 +101,14 @@ function FolderLibrary({state,busy,open,openFile,match}:{state:PublishingState;b
   const files=inside.filter(v=>!v.relative.slice(prefix.length).includes("/"));
   return <div className="export-folder-library">
     {folder&&<div className="publishing-actions"><button className="secondary" onClick={()=>setFolder(folder.split("/").slice(0,-1).join("/"))}><ArrowLeft size={16}/>Quay lại</button></div>}
+    <small className="publishing-path">{library.root}</small>
     {library.errors.map(e=><p className="publishing-error" key={e}>{e}</p>)}
     <div className="publishing-video-grid">
       {directories.map(name=><button className="publishing-post publishing-video-card publishing-directory-card" key={name} onClick={()=>setFolder(prefix+name)}><span className="publishing-card-cover"><FolderOpen size={48}/></span><span className="publishing-card-info"><strong>{name}</strong><small>Thư mục</small></span></button>)}
       {files.map(v=>{const p=state.posts.find(p=>p.id===v.postId);return <article className="publishing-video-card" key={v.path}>
         <button className="folder-video-open" disabled={busy} onClick={()=>p?open(p.id):openFile(v.path)}><span className="publishing-card-cover">{p?.thumbnail?<img src={media(p.thumbnail)} alt="" loading="lazy"/>:<Film size={40}/>}</span><span className="publishing-card-info"><strong title={v.relative.slice(prefix.length)}>{v.relative.slice(prefix.length)}</strong>{p&&<small>{p.title}</small>}</span></button>
-        {!p&&<button className="secondary" disabled={busy} onClick={()=>setMatching(matching===v.path?"":v.path)}>Ghép dự án đã export</button>}{!p&&matching===v.path&&<div className="publishing-card-info folder-video-match">{v.error&&<p role="status">{v.error}</p>}<label>Ghép với lần export<select autoFocus disabled={busy} value="" onChange={e=>e.target.value&&match(v.path,e.target.value)}><option value="">Chọn dự án</option>{state.posts.filter(p=>!p.video&&!p.attempts.some(a=>a.state!=="failed")).map(p=><option key={p.id} value={p.id}>{p.projectName} · {p.id.slice(0,8)} · {new Date(p.createdAt).toLocaleDateString("vi-VN")}</option>)}</select></label>{!state.posts.length&&<p>Xuất draft từ HBG Studio trước để lưu thông tin dự án.</p>}</div>}
+        {!p&&v.error&&<p role="status" className="publishing-card-info">{v.error}</p>}
+        {!p&&<button className="secondary" disabled={busy} onClick={()=>setMatching(matching===v.path?"":v.path)}>Ghép dự án đã export</button>}{!p&&matching===v.path&&<div className="publishing-card-info folder-video-match"><label>Ghép với lần export<select autoFocus disabled={busy} value="" onChange={e=>e.target.value&&match(v.path,e.target.value)}><option value="">Chọn dự án</option>{state.posts.filter(p=>!p.video&&!p.attempts.some(a=>a.state!=="failed")).map(p=><option key={p.id} value={p.id}>{p.projectName} · {p.id.slice(0,8)} · {new Date(p.createdAt).toLocaleDateString("vi-VN")}</option>)}</select></label>{!state.posts.length&&<p>Xuất draft từ HBG Studio trước để lưu thông tin dự án.</p>}</div>}
       </article>;})}
     </div>{!inside.length&&<p>Không tìm thấy video MP4, MOV, WEBM hoặc M4V trong thư mục này.</p>}
   </div>;
