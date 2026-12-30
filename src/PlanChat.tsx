@@ -1,9 +1,39 @@
-import React,{useEffect,useRef} from "react";
+import React,{useEffect,useRef,useState} from "react";
 import {Send,Sparkles,X} from "lucide-react";
 import {previousPlans} from "../shared/plan-memory";
-import type {Project} from "../shared/types";
+import type {Project,StockItem} from "../shared/types";
+import {stockChoices,stockSearch} from "../shared/stock-chat";
 
 import { parseProjectSources } from "../shared/footage-paths";
+
+function StockChoices({request,send}:{request:string;send:(message:string)=>void}){
+  const [rows,setRows]=useState<StockItem[]>([]);
+  const [query,setQuery]=useState("");
+  const [limit,setLimit]=useState(6);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let active=true;
+    window.studio?.footageStock().then(items=>{
+      if(!active)return;
+      const choices=stockChoices(request,items);
+      setRows(choices.items.length?choices.items:stockChoices("",items).items);
+    }).catch(e=>{if(active)setError(e.message);});
+    return ()=>{active=false;};
+  },[request]);
+  const shown=stockSearch(rows,query);
+  return <div className="chat-stock">
+    {rows.length>1&&<input type="search" aria-label="Tìm video trong kho" placeholder="Tìm theo tên, mã hoặc nhãn…" value={query} onChange={e=>{setQuery(e.target.value);setLimit(6);}}/>}
+    {error&&<small role="alert">{error}</small>}
+    {!!rows.length&&!shown.length&&<small>Không có video khớp.</small>}
+    <div className="chat-stock-list">
+      {shown.slice(0,limit).map(({asset,code})=><button type="button" key={asset.path} onClick={()=>send("Dùng video "+code)}>
+        {asset.thumbnail&&<img src={"hbg-media://local/"+encodeURIComponent(asset.thumbnail)} alt="" loading="lazy"/>}
+        <span><strong>{asset.name}</strong><small>{code} · {(asset.durationMs/1000).toFixed(1)}s</small></span>
+      </button>)}
+    </div>
+    {shown.length>limit&&<button type="button" className="secondary" onClick={()=>setLimit(n=>n+12)}>Xem thêm</button>}
+  </div>;
+}
 
 export function PlanChatPanel({project:p,projects,change,send}:{
   project:Project; projects:Project[]; change:(patch:Partial<Project>)=>void;
@@ -23,6 +53,7 @@ export function PlanChatPanel({project:p,projects,change,send}:{
     {!!turns.length && <div className="brief-log" ref={log} role="log">{turns.map((turn,i)=><React.Fragment key={i}>
       <p>{turn.request}</p><p>{turn.reply}</p>
     </React.Fragment>)}</div>}
+    {p.pendingStock&&<StockChoices key={p.pendingStock} request={p.pendingStock} send={message=>send(undefined,message)}/>}
     {!!docs.length && <div className="project-docs">
       <b>Tài liệu riêng của dự án</b>
       <small>Phần đang bật sẽ gửi kèm mỗi yêu cầu. Đây là bản lưu lúc nhập, không tự cập nhật từ link.</small>

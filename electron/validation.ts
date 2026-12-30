@@ -52,6 +52,7 @@ const assetSchema=z.object({
   description: text.optional(),
 });
 export const projectSchema = z.object({
+  pendingStock:text.optional(),
   importedLinks: z.array(z.string().max(8192)).max(500).optional(),
   exportMode: z.enum(["capcut","mp4"]).optional(),
   planChat:chatSchema.optional(),

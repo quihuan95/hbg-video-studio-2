@@ -65,7 +65,7 @@ import {PlanningSkills} from "./planning-skills";
 import {previousPlans} from "../shared/plan-memory";
 import {footageOptions,footageContext,repairFootagePlan} from "./footage-plan";
 import {footageFormat,footageInstructions} from "./plan-chat";
-import {planIssue,wantsFootage} from "../shared/plan-intent";
+import {planIssue,wantsFootage,wantsProjectFootage} from "../shared/plan-intent";
 import {planMemory,exportableProject,planPrompt,planFormat,parsePlan,planInstructions} from "./plan-chat";
 import {labelKinds} from "../shared/stock-labels";
 import { FootageStock } from "./footage-stock";
@@ -1888,7 +1888,7 @@ app
         const memory=await skills.open(p,request,style);
         const globalNotes=memory.globalRules;
         p.projectNotes=memory.projectRules||undefined;
-        const adapt=!memory.only && ((wantsFootage(request) && !!(p.beats.length||p.assets.length||p.scenePlan?.length))||!!p.planChat?.footageMode||!!p.planChat?.proposal?.picks);
+        const adapt=!memory.only && (wantsProjectFootage(request)|| (wantsFootage(request) && !!(p.beats.length||p.assets.length||p.scenePlan?.length))||!!p.planChat?.footageMode||!!p.planChat?.proposal?.picks);
         const options=adapt?await projectOptions(p):undefined;
         if(options && !options.length){
           const stats=analysisCounts(p.assets,projectShotsForPlan(p));

@@ -10,5 +10,5 @@
     "outDir": ".local/test-build",
     "rootDir": "."
   },
-  "include": ["tests", "shared"]
+  "include": ["tests", "shared", "electron/brief-worker.ts"]
 }

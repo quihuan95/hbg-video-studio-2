@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {repairFootagePlan,checkPicks,footageContext,footageOptions} from "../electron/footage-plan";
-import {wantsFootage} from "../shared/plan-intent";
+import {wantsFootage,wantsProjectFootage} from "../shared/plan-intent";
 import {createProject} from "../shared/types";
 import {defaultLibrary} from "../shared/scene-library";
 import {analysisCounts, type Shot} from "../shared/analyzer";
@@ -30,6 +30,12 @@ test("Recognize requests about existing footage separately from normal chat",()=
   assert.ok(wantsFootage("Sửa kịch bản để tận dụng triệt để footage"));
   assert.ok(wantsFootage("viet lai theo tu lieu da nhap"));
   assert.ok(!wantsFootage("Bạn thấy lời thoại thế nào?"));
+  for(const request of ["Tôi muốn dùng footage có trong dự án rồi","Chỉ dùng footage đã nhập","Chọn các clip có sẵn trong dự án"]){
+    assert.ok(wantsProjectFootage(request));
+    assert.ok(wantsFootage(request));
+  }
+  assert.ok(!wantsFootage("Dự án có những footage nào?"));
+  assert.ok(!wantsProjectFootage("Sửa lời đọc cho ngắn hơn."));
 });
 
 test("Two imports only count matching completed analysis, even after moving media",()=>{

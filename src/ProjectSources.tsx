@@ -43,17 +43,11 @@ export function ProjectSources({project:p,busy,apply}:Props){
     if(open && el)el.showModal();
     return ()=>el?.close();
   },[open]);
-  if(!files.length&&!p.projectSourcesOnly)return null;
-  return <section className="source-box">
-    <div className="source-bar">
-      <div><strong>Footage được phép dùng · {active.length}/{files.length}</strong>
-        <small>{projectOnly(p)?"Chỉ dùng file đã chọn":"Có thể lấy thêm từ kho chung khi thiếu cảnh"}</small></div>
-      <button type="button" className="secondary" disabled={busy} onClick={edit}><SlidersHorizontal size={16}/>Chỉnh sửa footage</button>
-    </div>
-    {files.slice(0,3).map(a=><div key={a.id} className="source-file" title={a.path}>
-      {info(a,used.get(a.id)??[])}<b>{active.includes(a)?"Đã bật":"Đã tắt"}</b>
-    </div>)}
-    {files.length>3 && <button className="secondary" disabled={busy} onClick={edit}>Xem tất cả {files.length} file</button>}
+  if(!files.length)return null;
+  return <section className="source-picker">
+    <button type="button" className="secondary" disabled={busy} onClick={edit}>
+      <SlidersHorizontal size={16}/>Footage dự án · {active.length}/{files.length}
+    </button>
     {open && <dialog className="label-editor source-dialog" ref={dialog} aria-label="Chọn footage cho dự án" onCancel={e=>{e.preventDefault();if(!busy)setOpen(false);}}>
       <div className="scene-modal-head"><h2>Chọn footage cho dự án</h2>
         <button disabled={busy} aria-label="Đóng" onClick={()=>setOpen(false)}><X size={18}/></button>

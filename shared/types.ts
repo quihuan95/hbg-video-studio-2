@@ -37,6 +37,7 @@ export interface FootageUse {
   startMs:number; endMs:number; codes:string[];
 }
 export interface StockItem {
+  code:string;
   labels:import("./stock-labels").DisplayLabel[]; asset:Asset; uses:FootageUse[]; tags:string[]; analyzed:number;
 }
 export interface BriefDocument {name:string;text:string;enabled:boolean}
@@ -48,6 +49,7 @@ export interface PlanChat {
   proposal?:{picks?:(PlanPick|null)[];duration:number;ratio:Project["ratio"];rows:import("./scene-library").PlanRow[]};
 }
 export interface Project {
+  pendingStock?:string;
   planChat?:PlanChat;
   projectNotes?:string;
   briefDocuments?:BriefDocument[];

@@ -1,6 +1,7 @@
 import {parseProjectSources} from "./footage-paths";
 import {planRowSchema,planSlots,type SceneDefinition,type PlanRow} from "./scene-library";
 import type {Project,PlanChat} from "./types";
+import {searchKey} from "./stock-labels";
 
 // Old CSV snapshots stored UTF-8 bytes as individual Latin-1 characters.
 export function repairSheetText(text:string) {
@@ -32,6 +33,62 @@ function table(text:string) {
 }
 
 const timeHeader=/^time\s*(?:line|code)\b/i;
+const titleField="(?:title|tieu de)";
+const descriptionField="(?:des|desc|description|mo ta)";
+const header=(field:string)=>new RegExp("^(?:youtube |video |post )?"+field+"(?: (?:video|youtube|dang tai|bai dang))?$");
+const titleHeader=header(titleField),descriptionHeader=header(descriptionField);
+type PostFields=Pick<Project,"postTitle"|"postDescription">;
+function column(text:string,field:string){
+  const match=text.match(new RegExp("\\b"+field+" (?:nam |o |la |trong |tu |lay tu |nam o |o trong )?cot ([a-z]{1,3})\\b"));
+  if(!match)return;
+  return [...match[1]].reduce((n,c)=>n*26+c.charCodeAt(0)-96,0)-1;
+}
+export function publicationRequest(message:string,previous?:string){
+  const text=searchKey(message);
+  const title=column(text,titleField),description=column(text,descriptionField);
+  const row=text.match(/\b(?:dong|hang|row) (\d+)\b/);
+  if(previous&&row&&/^(?:lay |chon )?(?:dong|hang|row) \d+(?: nhe| di)?$/.test(text))return publicationRequest(previous+" "+message);
+  const requested=title!==undefined||description!==undefined||
+    (/\b(?:lay|dung|gan|dien|cap nhat|su dung)\b/.test(text)&&/\b(?:title|tieu de|des|desc|description|mo ta)\b/.test(text)&&/\b(?:kich ban|bang|file|cot|sheet)\b/.test(text));
+  if(!requested)return;
+  return {title,description,row:row?Number(row[1]):undefined};
+}
+export function sheetPublication(text:string,request?:ReturnType<typeof publicationRequest>):{fields:PostFields}|{ambiguous:true}|{invalid:true}|undefined{
+  if(!text.includes("\t"))return;
+  const rows=table(text);
+  const titles=new Set<string>(),descriptions=new Set<string>();
+  const headers=rows.map(row=>row.map(searchKey));
+  const h=headers.findIndex(row=>row.some(c=>titleHeader.test(c))&&row.some(c=>descriptionHeader.test(c)));
+  const title=request?.title??(h<0?-1:headers[h].findIndex(c=>titleHeader.test(c)));
+  const description=request?.description??(h<0?-1:headers[h].findIndex(c=>descriptionHeader.test(c)));
+  const add=(target:Set<string>,value:string|undefined)=>{if(value?.trim())target.add(value.trim());};
+  if(title>=0||description>=0){
+    for(const [i,row] of rows.entries()){
+      if(request?.row!==undefined&&i+1!==request.row)continue;
+      if(i<=h||headers[i].some(c=>c==="thong tin dang tai"))continue;
+      if(title>=0&&(h>=0||!titleHeader.test(headers[i][title]||"")))add(titles,row[title]);
+      if(description>=0&&(h>=0||!descriptionHeader.test(headers[i][description]||"")))add(descriptions,row[description]);
+    }
+  }else{
+    const start=headers.findIndex(row=>row.includes("thong tin dang tai"));
+    if(start<0)return;
+    for(const row of rows.slice(start+1)){
+      const cells=row.filter(Boolean);
+      if(cells.length<2)continue;
+      const label=searchKey(cells[0]);
+      if(titleHeader.test(label))add(titles,cells[1]);
+      if(descriptionHeader.test(label))add(descriptions,cells[1]);
+    }
+  }
+  if(titles.size>1||descriptions.size>1)return {ambiguous:true} as const;
+  const fields:PostFields={};
+  const postTitle=[...titles][0],postDescription=[...descriptions][0];
+  if(postTitle)fields.postTitle=postTitle;
+  if(postDescription)fields.postDescription=postDescription;
+  if(!postTitle&&!postDescription)return;
+  if(postTitle?.includes("\n")||postTitle?.length>160||postDescription?.length>5000)return {invalid:true} as const;
+  return {fields};
+}
 export function sheetPaths(text:string){
   if(!text.includes("\t"))return [];
   const rows=table(text);

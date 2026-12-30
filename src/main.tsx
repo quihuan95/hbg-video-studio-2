@@ -6,9 +6,10 @@ import {editNarration,narrationGroups,removePicture,timedSubtitleGroup} from "..
 import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
-import {addSources} from "../shared/project-sources";
+import {addSources,selectSources} from "../shared/project-sources";
+import {stockChoices,stockRequest} from "../shared/stock-chat";
 import {parseProjectSources} from "../shared/footage-paths";
-import {sheetPaths,sheetPlan} from "../shared/sheet-plan";
+import {sheetPaths,sheetPlan,sheetPublication,publicationRequest} from "../shared/sheet-plan";
 import {defaultReuse} from "../shared/types";
 ﻿import { PlanChatPanel } from "./PlanChat";
 import { StockView, ReuseRules } from "./StockView";
@@ -16,7 +17,7 @@ import { SceneLibrary } from "./SceneLibrary";
 import { groupsFrom, defaultLibrary } from "../shared/scene-library";
 import { ScenePreview } from "./ScenePreview";
 import { SceneReviewPanel } from "./SceneReviewPanel";
-import {wantsFootage} from "../shared/plan-intent";
+import {wantsFootage,wantsProjectFootage} from "../shared/plan-intent";
 import {usesTour} from "../shared/scene-library";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -329,10 +330,13 @@ function App() {
       if(page.text.length>20000)throw new Error("Tài liệu vượt 20.000 ký tự. Hãy gửi trang tính hoặc tài liệu ngắn hơn.");
       if(p.briefDocuments?.some(d=>d.text===page.text))return;
       const proposal = sheetPlan(page.text,p,library);
+      const metadata=publicationRequest(message)?undefined:sheetPublication(page.text);
+      const fields=metadata&&"fields" in metadata?metadata.fields:{};
       await persist({...p,briefDocuments:[...p.briefDocuments??[],{
         name:document?.name || (location.includes("/spreadsheets/") ? "Google Sheets" : basename(location) || "Tài liệu"),
         text:page.text,enabled:true
-      }],...(proposal?{planChat:{turns:p.planChat?.turns??[],proposal}}:{})});
+      }],...(proposal?{planChat:{turns:p.planChat?.turns??[],proposal}}:{}),
+        postTitle:p.postTitle??fields.postTitle,postDescription:p.postDescription??fields.postDescription});
     }
     const processLink = async (link: string, footageOnly = false) => {
       if(knownLinks.has(link))return;
@@ -388,31 +392,93 @@ function App() {
     const {turns,proposal,footageMode,memoryKey}=result;
     return {turns,proposal,footageMode,memoryKey};
   }
+  async function chooseStock(request:string){
+    const pending=project.pendingStock;
+    const action=stockRequest(request,pending);
+    if(!action)return {input:{...project,pendingStock:undefined,briefDraft:request}};
+    const reply=async (message:string,waiting?:string)=>{
+      const turns=[...(project.planChat?.turns??[]),{request,reply:message}].slice(-30);
+      const next={...project,pendingStock:waiting,briefDraft:"",planChat:{...project.planChat,turns}};
+      await api!.save(next);
+      setProject(next);
+    };
+    if(action==="cancel"){await reply("Đã bỏ qua lựa chọn video. Bản dựng vẫn giữ nguyên.");return;}
+    const rows=await api!.footageStock();
+    const choice=stockChoices(request,rows);
+    const candidates=action==="confirm"&&pending?stockChoices(pending,rows):choice;
+    const selected=choice.direct?choice.items:action==="confirm"&&!candidates.missing&&candidates.items.length===1?candidates.items:undefined;
+    if(!selected){
+      if(!rows.some(r=>r.asset.kind==="video"&&!r.asset.error)){
+        await reply("Kho chưa có video dùng được. Hãy thêm thư mục footage rồi gửi lại yêu cầu.");
+        return;
+      }
+      const question=candidates.missing?"Không tìm thấy "+candidates.missing+". Bạn muốn dùng video nào?":
+        candidates.items.length===1?"Bạn muốn dùng video "+candidates.items[0].asset.name+" chứa footage này luôn không?":
+        "Bạn muốn dùng video nào trong kho? Chọn bên dưới hoặc nhắn mã video.";
+      await reply(question,action==="confirm"?pending:request);
+      return;
+    }
+    const files=selected.map(row=>row.asset);
+    const available={...project,...addSources(project,files)};
+    const paths=new Set(files.map(a=>a.path.toLowerCase()));
+    const ids=new Set(available.assets.filter(a=>paths.has(a.path.toLowerCase())).map(a=>a.id));
+    const scoped=selectSources(available,ids,true);
+    const brief=pending&&pending!==request?pending+"\n"+request:request;
+    return {input:{...scoped,pendingStock:undefined,briefDraft:brief},stock:true};
+  }
   function discuss(reference?:string, pasted?:string){
     const request=(pasted ?? project.briefDraft)?.trim();
     if(!request)return;
     void run(async()=>{
-      const input={...project,briefDraft:request};
-      await api!.save(input);
-      setProject(input);
-      const prepared=await prepareInputs(input,request,setProject);
+      const selection=await chooseStock(request);
+      if(!selection)return;
+      const {input,stock}=selection;
+      if(!stock){await api!.save(input);setProject(input);}
+      const prepared=await prepareInputs(input,input.briefDraft,setProject);
       let p=prepared.project;
       const newSheet=!!p.planChat?.proposal && p.planChat.proposal!==project.planChat?.proposal;
-      const needsAnalysis=wantsFootage(prepared.request) && p.assets.some(a=>!a.error&&!a.placeholder);
-      if (needsAnalysis) {
-        setTab(1);
-        p=await api!.analyze(p);
-        setProject(p);
-        setTab(0);
+      const last=p.planChat?.turns.at(-1);
+      const post=publicationRequest(prepared.request,last?.reply.startsWith("Có nhiều giá trị trong các cột")?last.request:undefined);
+      if(post&&!stock){
+        const docs=(p.briefDocuments??[]).filter(d=>d.enabled&&d.text.includes("\t"));
+        const matches=docs.map(d=>sheetPublication(d.text,post)).filter(Boolean);
+        const match=matches[0];
+        let reply:string;
+        if(!docs.length)reply="Hãy gửi file Excel, CSV hoặc link Google Sheets có tiêu đề và mô tả.";
+        else if(matches.length>1)reply="Có nhiều bảng khớp. Hãy bật riêng bảng kịch bản bạn muốn dùng.";
+        else if(!match)reply="Chưa tìm thấy nội dung. Hãy chỉ rõ cột tiêu đề, cột mô tả và dòng cần lấy.";
+        else if("ambiguous" in match)reply="Có nhiều giá trị trong các cột này. Bạn muốn lấy dòng nào? Ví dụ: dòng 3.";
+        else if("invalid" in match)reply="Tiêu đề cần nằm trên một dòng, tối đa 160 ký tự. Mô tả tối đa 5.000 ký tự.";
+        else if((post.title!==undefined&&!match.fields.postTitle)||(post.description!==undefined&&!match.fields.postDescription))
+          reply="Một trong các cột bạn chỉ định đang trống. Hãy kiểm tra lại cột và dòng.";
+        else{
+          p={...p,...match.fields,output:undefined};
+          reply="Đã lấy "+(match.fields.postTitle&&match.fields.postDescription?"tiêu đề và mô tả":match.fields.postTitle?"tiêu đề":"mô tả")+" từ kịch bản. Bạn có thể xem trong Xuất video.";
+        }
+        const turns=[...(p.planChat?.turns??[]),{request:prepared.request,reply}].slice(-30);
+        const next={...p,briefDraft:"",planChat:{...p.planChat,turns}};
+        await api!.save(next);
+        setProject(next);
+        if(newSheet)await assemble(next);
+        return;
       }
-      const prompt=prepared.request || (!p.planChat?.proposal && p.briefDocuments?.length ? "Lập đề xuất kịch bản và các phân đoạn dựa trên tài liệu vừa nhập." : "");
+      const projectFootage=wantsProjectFootage(prepared.request);
+      const needsAnalysis=(stock||wantsFootage(prepared.request)) && p.assets.some(a=>!a.error&&!a.placeholder);
+      if (needsAnalysis) {
+        if(!stock)setTab(1);
+        p=await api!.analyze(p,!stock);
+        if(!stock){setProject(p);setTab(0);}
+      }
+      const prompt=stock?"Dựng theo footage đã chọn trong dự án. "+prepared.request:
+        prepared.request || (!p.planChat?.proposal && p.briefDocuments?.length ? "Lập đề xuất kịch bản và các phân đoạn dựa trên tài liệu vừa nhập." : "");
       const result=prompt ? await api!.discussPlan(p,prompt,reference) : undefined;
       const planChat=result ? chatHistory(result) : p.planChat;
-      const next={...p,planChat,briefDraft:""};
+      const next={...(stock?project:p),pendingStock:undefined,planChat,briefDraft:""};
       await api!.save(next);
       setProject(next);
       if(planChat?.proposal && (result?.intent==="plan" || newSheet)){
-        await assemble(next,needsAnalysis);
+        const scoped=stock?{...p,planChat,briefDraft:""}:projectFootage?{...next,projectSourcesOnly:true,allowStockFallback:false}:next;
+        await assemble(scoped,needsAnalysis);
       }else if(!prompt)setNotice("Đã đọc nguồn.");
     });
   }
@@ -805,6 +871,7 @@ function App() {
                           <PlanChatPanel key={project.id} project={project} projects={projects}
                             change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss}/>
                             <div className="missing-footage-actions">
+                              <ProjectSources project={project} busy={busy||backendBusy} apply={applySources}/>
                               <button type="button" className="secondary" onClick={()=>run(async()=>{
                                 const assets=await api!.importFootage();
                                 if(assets.length)update({...addSources(project,assets),projectSourcesOnly:true,allowStockFallback:false});

@@ -4,7 +4,7 @@ import {fileLabels,labelKey,type StockLabel} from "../shared/stock-labels";
 import {defaultReuse,type ReusePolicy} from "../shared/types";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Asset, Project, StockItem, FootageUse } from "../shared/types";
 import {usableForScript,type Shot} from "../shared/analyzer";
 import {stat} from "node:fs/promises";
@@ -141,7 +141,8 @@ export class FootageStock {
       asset.thumbnail ||= info?.thumb;
       const tags=[...(info?.tags??[])];
       const labels=fileLabels(asset,tags,groups,saved.get(r.hash)??[]);
-      return {asset,labels,uses:uses.get(r.hash)??[],tags,analyzed:info?.ranges.size??0};
+      const code="V-"+createHash("sha256").update(r.hash).digest("hex").slice(0,8).toUpperCase();
+      return {code,asset,labels,uses:uses.get(r.hash)??[],tags,analyzed:info?.ranges.size??0};
     });
   }
   private identities(p:Project){

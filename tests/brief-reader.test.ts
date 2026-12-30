@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {googleDocument,parseGoogleLink} from "../electron/brief-reader";
+import {extractBrief,googleDocument,parseGoogleLink} from "../electron/brief-reader";
 import {planIssue} from "../shared/plan-intent";
 import {parsePlan,planPrompt,exportableProject} from "../electron/plan-chat";
 import {createProject} from "../shared/types";
@@ -78,7 +78,7 @@ test("script timestamps take priority over the previous target and count outro o
   assert.deepEqual(plan.proposal?.rows.map(r=>r.seconds),[5,11]);
 });
 
-import {restoreSheet,sheetPlan,sheetPaths,repairSheetText} from "../shared/sheet-plan";
+import {restoreSheet,sheetPlan,sheetPaths,repairSheetText,sheetPublication,publicationRequest} from "../shared/sheet-plan";
 test("restore old Google Sheets Vietnamese and read quoted multiline script without changing cuts",()=>{
   const text='Đà Lạt • 9:16\nSTT\tTimeline – thời gian dựng\tPhân đoạn\tHình ảnh / Source đề xuất\tVOICE OVER – lời đọc\tText on-screen\tNHÓM PHÂN CẢNH\tSOURCE\n01\t00–08s\tMở đầu\tĐồi thông\t"Chào, ""Đà Lạt"""\tTHƯ GIÃN\tTR01\t"ghi chú\nnguồn"\n02\t08–18s\tTrải nghiệm\tCà phê\tLời Việt\tĐI CHẬM\tTR08/TR10';
   const old=Buffer.from(text,"utf8").toString("latin1");
@@ -104,4 +104,32 @@ test("Timecode script without codes, bilingual text, footage and publication foo
   assert.equal(proposal.rows[0].byDescription,true);
   assert.match(proposal.rows[0].onScreen!,/KHÁC GIÁ/);
   assert.deepEqual(sheetPaths(text),["X:\\Tiệc\\T1","X:\\Tiệc\\clip.MOV"]);
+});
+
+
+test("publication columns use the original cell text and ask before choosing among different rows",()=>{
+  const sheet='\t\tTitle\tDes\n\t\tGala\t"Ngày 1\nNgày 2"\n\t\tHội nghị\t"Thông tin ""HBG"""';
+  const request="Trong file kịch bản ban đầu title ở cột C và des ở cột D";
+  assert.deepEqual(sheetPublication(sheet,publicationRequest(request)),{ambiguous:true});
+  assert.deepEqual(sheetPublication(sheet,publicationRequest("dòng 3",request)),{fields:{postTitle:"Hội nghị",postDescription:'Thông tin "HBG"'}});
+  assert.deepEqual(sheetPublication(sheet,publicationRequest("Lấy tiêu đề cột C, mô tả cột D, dòng 2")),{fields:{postTitle:"Gala",postDescription:"Ngày 1\nNgày 2"}});
+  assert.equal(publicationRequest("Viết lại lời đọc dựa trên kịch bản"),undefined);
+  assert.deepEqual(sheetPublication("Title\tDescription\nHBG\tMô tả"),{fields:{postTitle:"HBG",postDescription:"Mô tả"}});
+  assert.deepEqual(sheetPublication("THÔNG TIN ĐĂNG TẢI\nYouTube – Title\t\tGala\nYouTube – Description\t\tHội nghị"),{fields:{postTitle:"Gala",postDescription:"Hội nghị"}});
+});
+
+
+test("Excel import keeps column letters, physical row numbers and hidden cells private",async()=>{
+  const xlsx=await import("@e965/xlsx");
+  const sheet=xlsx.utils.aoa_to_sheet([]);
+  xlsx.utils.sheet_add_aoa(sheet,[["Title","Description"],[],["Gala","Giới thiệu"]],{origin:"C2"});
+  sheet["!cols"]=[{hidden:true}];
+  sheet.A2={t:"s",v:"Hidden value"};
+  sheet["!ref"]="A2:D4";
+  const book=xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(book,sheet,"Kịch bản");
+  const data=xlsx.write(book,{type:"buffer",bookType:"xlsx"});
+  const text=(await extractBrief(data,"xlsx")).pages[0].text;
+  assert.ok(!text.includes("Hidden value"));
+  assert.deepEqual(sheetPublication(text,publicationRequest("title cột C, des cột D, dòng 4")),{fields:{postTitle:"Gala",postDescription:"Giới thiệu"}});
 });

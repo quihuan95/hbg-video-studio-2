@@ -5,6 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import {FootageStock} from "../electron/footage-stock";
 import {defaultReuse,createProject,type Project} from "../shared/types";
+import {stockChoices,stockRequest,stockSearch} from "../shared/stock-chat";
+
+test("chat distinguishes a unique video code from a scene shared by several clips",()=>{
+  const rows=["Gala.mp4","Hội nghị.mp4"].map((file,i)=>({
+    code:i?"V-12345678":"V-AABBCCDD",asset:video(file).assets[0],tags:["SC05"],labels:[],uses:[],analyzed:1
+  }));
+  assert.equal(stockRequest("Dùng video trong kho đi"),"select");
+  const scene=stockChoices("Dùng video chứa footage SC05",rows);
+  assert.equal(scene.items.length,2);
+  assert.equal(scene.direct,false);
+  assert.equal(stockRequest("Có","Dùng video trong kho"),"confirm");
+  assert.equal(stockRequest("Không","Dùng video trong kho"),"cancel");
+  const code=rows[0].code;
+  assert.equal(stockChoices("Dùng video "+code.toLowerCase(),rows).items[0].asset.path,rows[0].asset.path);
+  assert.equal(stockChoices("Dùng video "+code+" và V-FFFFFFFF",rows).missing,"V-FFFFFFFF");
+  assert.equal(stockSearch(rows,"hoi nghi").length,1);
+  assert.equal(stockRequest("Không dùng video "+code),undefined);
+  assert.equal(stockChoices("Dùng video trong kho, giữ nguyên tất cả lời đọc",rows).direct,false);
+});
 
 function video(file="source.mp4"):Project{
   return {...createProject(),genre:"Gala",assets:[{id:"a",kind:"video",name:file,path:file,width:1024,height:720,durationMs:60000,thumbnail:"a".repeat(64)+".jpg"}],

@@ -122,10 +122,10 @@ export function StockView({project,add}:{project:Project;add:(assets:Asset[])=>v
   const needle=searchKey(query);
   const unclassified=(row:StockItem)=>!row.labels.some(l=>!l.auto||l.kind!=="Khác");
   const pendingLabels=rows?.filter(unclassified).length??0;
-  const shown=(rows??[]).filter(row=>filter!=="unclassified"||unclassified(row)).filter(({asset,uses,tags,analyzed,labels})=>
+  const shown=(rows??[]).filter(row=>filter!=="unclassified"||unclassified(row)).filter(({asset,uses,tags,analyzed,labels,code})=>
     (!tag||labels.some(l=>labelKey(l)===tag)) &&
     (filter==="all" || filter==="unclassified" || (filter==="used"?uses.length>0:filter==="unused"?!uses.length:filter==="done"?analyzed>0:!analyzed)) &&
-    searchKey([asset.path,...tags,...labels.flatMap(l=>[l.kind,l.value]),...uses.flatMap(u=>[u.title,u.genre,...u.codes])].join(" ")).includes(needle));
+    searchKey([code,asset.path,...tags,...labels.flatMap(l=>[l.kind,l.value]),...uses.flatMap(u=>[u.title,u.genre,...u.codes])].join(" ")).includes(needle));
   const available=shown.filter(r=>picked.has(r.asset.path)&&!r.asset.error&&!current.has(r.asset.path.toLowerCase()));
   const full=shown.length>0 && shown.every(r=>picked.has(r.asset.path));
   function clearSelection(){
@@ -181,7 +181,7 @@ export function StockView({project,add}:{project:Project;add:(assets:Asset[])=>v
         <button className="gallery-open" disabled={saving} aria-pressed={selected} onClick={e=>selectAt(index,e.shiftKey)}>
           <span className="gallery-cover">{a.thumbnail && <img alt="" loading="lazy" src={"hbg-media://local/"+encodeURIComponent(a.thumbnail)} onError={e=>e.currentTarget.hidden=true}/>}
           </span>
-          <strong title={a.name}>{a.name}</strong><small>{existing?"Trong dự án · ":a.error?"Lỗi đọc file · ":""}{a.kind==="image"?"Ảnh":(a.durationMs/1000).toFixed(1)+" s"} · {analyzed?analyzed+" đoạn đã phân tích":"Chưa phân tích"}</small>
+          <strong title={a.name}>{a.name}</strong><small>{a.kind==="video"?r.code+" · ":""}{existing?"Trong dự án · ":a.error?"Lỗi đọc file · ":""}{a.kind==="image"?"Ảnh":(a.durationMs/1000).toFixed(1)+" s"} · {analyzed?analyzed+" đoạn đã phân tích":"Chưa phân tích"}</small>
         </button>
         <label className="stock-pick">
           <input type="checkbox" checked={selected} disabled={saving} aria-label={"Chọn "+a.name} onChange={e=>selectAt(index,(e.nativeEvent as MouseEvent).shiftKey)}/>
