@@ -119,7 +119,7 @@ export class Publishing {
   }
   async capture(p:Project,draftPath:string,cover?:string){
     await this.init();const id=randomUUID(),meta=publication(p);
-    const thumbnail=cover?path.join(this.dir,id+".jpg"):undefined;
+    const thumbnail=cover?path.join(this.dir,id+(path.extname(cover).toLowerCase()===".png"?".png":".jpg")):undefined;
     if(thumbnail)await fs.copyFile(cover!,thumbnail);
     this.posts.unshift({id,projectId:p.id,projectName:p.title||meta.title,createdAt:new Date().toISOString(),draftPath,
       title:meta.title.slice(0,100),description:meta.description,caption:(meta.title+"\n\n"+meta.description).slice(0,2200),thumbnail,attempts:[]});

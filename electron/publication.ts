@@ -89,11 +89,12 @@ export async function writePost(p:Project,cover:string|undefined,folder:string,s
     return fs.writeFile(base+"-"+suffix+".txt",title+"\n\n"+description+"\n",{flag:"wx"});
   });
   if(!cover)return "";
-  const image=base+".jpg";
+  const extension=path.extname(cover).toLowerCase()===".png"?".png":".jpg";
+  const image=base+extension;
   try{await fs.copyFile(cover,image,constants.COPYFILE_EXCL);return image;}
   catch(error){
     if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
-    const next=base+"-"+suffix+".jpg";
+    const next=base+"-"+suffix+extension;
     await fs.copyFile(cover,next,constants.COPYFILE_EXCL);
     return next;
   }

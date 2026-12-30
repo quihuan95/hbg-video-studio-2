@@ -1,4 +1,5 @@
 import { planRowSchema } from "../shared/scene-library";
+import {thumbnailSchema} from "../shared/thumbnail";
 import { z } from "zod";
 export const audioItem=z.object({
   file:z.string().regex(/^(?:[a-f0-9-]{36}|Event-120bpm|07-Da-Lat-96bpm|01-Air|02-Soft-slide|03-Low-pulse|04-Soft-tick|05-Glass|06-Logo|Wind)\.wav$/),
@@ -52,6 +53,7 @@ const assetSchema=z.object({
   description: text.optional(),
 });
 export const projectSchema = z.object({
+  thumbnail:thumbnailSchema.optional(),
   pendingStock:text.optional(),
   importedLinks: z.array(z.string().max(8192)).max(500).optional(),
   exportMode: z.enum(["capcut","mp4"]).optional(),

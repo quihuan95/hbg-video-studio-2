@@ -40,6 +40,7 @@ export function parseGoogleLink(link:string){
   const id=doc?doc[2]:folder?folder[1]:file?file[1]:drive&&["/open","/uc"].includes(u.pathname)?u.searchParams.get("id"):null;
   if(!id||!/^[\w-]{10,200}$/.test(id))throw invalid;
   const gid=u.searchParams.get("gid")??new URLSearchParams(u.hash.slice(1)).get("gid");
+  if(gid!==null&&!/^\d+$/.test(gid))throw new Error("Mã tab Google Sheets không hợp lệ.");
   const key=u.searchParams.get("resourcekey");
   return {id,kind:doc?doc[1]:folder?"folder":"file",gid:gid && /^\d+$/.test(gid)?gid:null,key:key&&/^[\w-]+$/.test(key)?key:null};
 }
@@ -98,6 +99,20 @@ export async function googleDocument(link:string,token?:string):Promise<BriefSou
   const headers:Record<string,string>={Authorization:"Bearer "+token};
   if(key)headers["X-Goog-Drive-Resource-Keys"]=id+"/"+key;
   const get=async(url:string)=>JSON.parse((await download(url,headers)).toString("utf8"));
+  if(kind==="spreadsheets"&&gid!==null){
+    const baseURL="https://sheets.googleapis.com/v4/spreadsheets/"+id;
+    const meta=await get(baseURL+"?fields=properties(title),sheets(properties(sheetId,title,hidden))");
+    const tab=meta.sheets?.find((s:{properties:{sheetId:number}})=>String(s.properties.sheetId)===gid)?.properties;
+    if(!tab?.title||tab.hidden)throw new Error("Không tìm thấy tab Google Sheets đã chọn. Kiểm tra lại gid.");
+    const range="'"+tab.title.replace(/'/g,"''")+"'";
+    const data=await get(baseURL+"/values/"+encodeURIComponent(range)+"?valueRenderOption=FORMATTED_VALUE");
+    const text=(data.values??[]).map((row:unknown[])=>row.map(value=>{
+      const cell=String(value??"");
+      return /[\t\r\n"]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;
+    }).join("\t")).join("\n");
+    if(!text.trim())throw new Error("Tab Google Sheets đang trống.");
+    return {name:meta.properties?.title,pages:[{name:tab.title,text}]};
+  }
   const meta=await get(base+"/"+id+"?fields=mimeType,name&supportsAllDrives=true");
   if(meta.mimeType===folderMime){
     const files:NonNullable<BriefSource["files"]>=[];
@@ -119,13 +134,6 @@ export async function googleDocument(link:string,token?:string):Promise<BriefSou
     const doc=meta.mimeType===docMime;
     const mime=doc?"text/plain":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const result=await extractBrief(await download(base+"/"+id+"/export?mimeType="+encodeURIComponent(mime),headers),doc?"txt":"xlsx");
-    if(!doc && gid && result.pages.length>1){
-      // Drive exports the entire workbook. Match the selected tab by title, not index.
-      const info=await get("https://sheets.googleapis.com/v4/spreadsheets/"+id+"?fields=sheets(properties(sheetId,title))").catch(()=>null);
-      const title=info?.sheets?.find((s:{properties:{sheetId:number}})=>String(s.properties.sheetId)===gid)?.properties.title;
-      const index=result.pages.findIndex(page=>page.name===title);
-      if(index>0)result.pages.unshift(...result.pages.splice(index,1));
-    }
     return {...result,name:meta.name};
   }
   const extension=path.extname(meta.name).slice(1).toLowerCase();

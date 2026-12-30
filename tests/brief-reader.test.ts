@@ -133,3 +133,23 @@ test("Excel import keeps column letters, physical row numbers and hidden cells p
   assert.ok(!text.includes("Hidden value"));
   assert.deepEqual(sheetPublication(text,publicationRequest("title cột C, des cột D, dòng 4")),{fields:{postTitle:"Gala",postDescription:"Giới thiệu"}});
 });
+
+
+test("private Sheets reads only the requested tab and refuses a missing gid",async t=>{
+  const original=global.fetch;
+  t.after(()=>{global.fetch=original;});
+  const calls:string[]=[];
+  global.fetch=async(url,options)=>{
+    assert.equal(new Headers(options?.headers).get("Authorization"),"Bearer test");
+    calls.push(String(url));
+    return String(url).includes("/values/")?Response.json({values:[["Hình ảnh","Lời đọc"],["Sydney","Cảnh một\nCảnh hai"]]})
+      :Response.json({sheets:[{properties:{sheetId:0,title:"Tab khác"}},{properties:{sheetId:15,title:"Pháo hoa"}}]});
+  };
+  const link="https://docs.google.com/spreadsheets/d/abcdefghijk/edit#gid=";
+  const result=await googleDocument(link+"15","test");
+  assert.equal(result.pages[0].name,"Pháo hoa");
+  assert.equal(result.pages[0].text,'Hình ảnh\tLời đọc\nSydney\t"Cảnh một\nCảnh hai"');
+  assert.ok(decodeURIComponent(calls[1]).includes("/values/'Pháo hoa'"));
+  await assert.rejects(googleDocument(link+"3","test"),/Không tìm thấy tab/);
+  assert.equal(calls.length,3);
+});

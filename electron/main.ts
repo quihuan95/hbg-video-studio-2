@@ -7,6 +7,7 @@ import {scanPaths} from "./footage-paths";
 import {parseFootageMessage,type PathScan} from "../shared/footage-paths";
 import {recordingText,narrationGroups,narrationCues,editNarration} from "../shared/narration";
 import {coverFor,writePost} from "./publication";
+import {analyzeThumbnail,makeBackground,saveThumbnail,thumbPath} from "./thumbnail";
 import {replaceOverlaps} from "./fill-scenes";
 import {restoreSheet} from "../shared/sheet-plan";
 import {detectRoot,validRoot} from "./capcut-root";
@@ -136,6 +137,10 @@ function grantStockAssets(original:Project,filled:Project) {
   }
 }
 function grantProject(p: Project) {
+  if(p.thumbnail){
+    grant(thumbPath(cacheDir(),p.id,p.thumbnail.file,"cover"));
+    grant(thumbPath(cacheDir(),p.id,p.thumbnail.background,"base"));
+  }
   for (const a of [...p.assets,...p.inactiveAssets??[]]) {
     grant(a.path);
     if (a.thumbnail) grant(a.thumbnail);
@@ -1202,6 +1207,11 @@ async function render(p: Project, automatic = false): Promise<Project> {
   return p;
 }
 async function generateCover(p:Project){
+  if(p.thumbnail){
+    const file=check(thumbPath(cacheDir(),p.id,p.thumbnail.file,"cover"));
+    if(!await fs.stat(file).catch(()=>null))throw new Error("Thiếu ảnh bìa đã lưu. Hãy tạo lại thumbnail.");
+    return file;
+  }
   if(!p.beats.some(b=>!b.missingFootage && !b.placeholderFor && p.assets.some(a=>a.id===b.assetId&&!a.placeholder&&!a.error)))return;
   return grant(await coverFor(p,cacheDir(),check,args=>processFile(ffmpeg(),args)));
 }
@@ -1462,6 +1472,10 @@ app
     });
     handle("projects:save", async (raw) => {
       const p = projectSchema.parse(raw);
+      if(p.thumbnail){
+        check(thumbPath(cacheDir(),p.id,p.thumbnail.file,"cover"));
+        check(thumbPath(cacheDir(),p.id,p.thumbnail.background,"base"));
+      }
       for (const a of p.assets) check(a.path);
       await saveProject(p);
     });
@@ -1599,6 +1613,51 @@ app
         if(r.filePaths[0])await importAudio(r.filePaths[0],kind,args=>processFile(ffmpeg(),args));
       }
       return (await listAudio()).map(item=>({...item,url:grant(path.join(libraryDir,item.file))}));
+    });
+    const thumbnailJob=async<T>(work:()=>Promise<T>)=>{
+      if(controller||shotAnalyzer.busy)throw new Error("Đợi công việc hiện tại hoàn tất.");
+      controller=new AbortController();
+      try{return await work();}finally{controller=undefined;}
+    };
+    handle("thumbnail:analyze",input=>thumbnailJob(()=>analyzeThumbnail(input,(prompt,schema,instructions)=>
+      openai(prompt,schema,[],"low",{instructions,max_output_tokens:1800}))));
+    handle("thumbnail:source",async()=>{
+      const result=await dialog.showOpenDialog(win,{title:"Chọn ảnh đã duyệt",properties:["openFile"],filters:[{name:"Ảnh",extensions:["png","jpg","jpeg","webp"]}]});
+      const file=result.filePaths[0];
+      if(!file)return;
+      if((await fs.stat(file)).size>25*1024*1024)throw new Error("Ảnh vượt quá 25 MB.");
+      return grant(file);
+    });
+    handle("thumbnail:background",(raw,concept,source,refresh)=>thumbnailJob(async()=>{
+      const p=projectSchema.parse(raw);
+      const ref=z.object({file:z.string().max(32768),seconds:z.number().min(0).max(86400)}).optional().parse(source);
+      if(ref){
+        check(ref.file);
+        const asset=p.assets.find(a=>a.path===ref.file&&!a.placeholder&&!a.error);
+        if(!asset&&!/\.(png|jpe?g|webp)$/i.test(ref.file))throw new Error("Chọn ảnh hoặc footage của dự án.");
+        if(asset?.kind==="video"&&ref.seconds*1000>=asset.durationMs)throw new Error("Khung hình nằm ngoài video.");
+      }
+      const file=await makeBackground(cacheDir(),p.id,concept,ref,refresh===true,body=>{
+        if(!settings.openaiKey)throw new Error("Hãy nhập OpenAI API key trong Cài đặt.");
+        return request("https://api.openai.com/v1/images/generations",{Authorization:"Bearer "+settings.openaiKey},body);
+      },args=>processFile(ffmpeg(),args,controller?.signal));
+      return grant(file);
+    }));
+    handle("thumbnail:data",async(id,file)=>{
+      const source=check(thumbPath(cacheDir(),z.string().uuid().parse(id),z.string().parse(file),"base"));
+      return "data:image/png;base64,"+(await fs.readFile(source)).toString("base64");
+    });
+    handle("thumbnail:save",async(id,bytes)=>{
+      if(!(bytes instanceof Uint8Array)||bytes.byteLength>16*1024*1024)throw new Error("Ảnh quá lớn hoặc không hợp lệ.");
+      return grant(await saveThumbnail(cacheDir(),z.string().uuid().parse(id),bytes));
+    });
+    handle("thumbnail:download",async(id,file,name)=>{
+      const source=check(thumbPath(cacheDir(),z.string().uuid().parse(id),z.string().parse(file),"cover"));
+      const stem=z.string().max(300).parse(name).normalize("NFC").replace(/[^\p{L}\p{N}]+/gu,"_").slice(0,100);
+      const result=await dialog.showSaveDialog(win,{defaultPath:stem+"_TikTok_9x16_NoLogo.png",filters:[{name:"PNG",extensions:["png"]}]});
+      if(!result.filePath||result.canceled)return;
+      await fs.copyFile(source,result.filePath);
+      return result.filePath;
     });
     handle("publication:cover",async raw=>{
       const file=await generateCover(projectSchema.parse(raw));

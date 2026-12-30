@@ -6,6 +6,7 @@ import {editNarration,narrationGroups,removePicture,timedSubtitleGroup} from "..
 import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
+import {ThumbnailStudio} from "./ThumbnailStudio";
 import {addSources,selectSources} from "../shared/project-sources";
 import {stockChoices,stockRequest} from "../shared/stock-chat";
 import {parseProjectSources} from "../shared/footage-paths";
@@ -88,7 +89,7 @@ function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
       if(current)setImage(file);
     }).catch(error=>{if(current)setMessage((error as Error).message);}),450);
     return ()=>{current=false;clearTimeout(id);};
-  },[p.id,p.ratio,p.beats,p.assets,title]);
+  },[p.id,p.ratio,p.beats,p.assets,title,p.thumbnail]);
   return <section className="publish-panel">
     <div className="cover-preview">{image?<img alt="Ảnh bìa video" src={media(image)}/>:message}</div>
     <div className="post-fields">
@@ -97,7 +98,7 @@ function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
           onClick={()=>edit({postTitle:undefined,postDescription:undefined})}>Dùng bản tự động</button></div>
       <label>Tiêu đề<input value={title} maxLength={160} onChange={e=>edit({postTitle:e.target.value})}/></label>
       <label>Mô tả<textarea rows={5} value={description} maxLength={5000} onChange={e=>edit({postDescription:e.target.value})}/></label>
-      <small>Ảnh JPG và nội dung TXT được lưu cạnh MP4 hoặc trong thư mục draft CapCut.</small>
+      <small>Ảnh {p.thumbnail?"PNG":"JPG"} và nội dung TXT được lưu cạnh MP4 hoặc trong thư mục draft CapCut.</small>
     </div>
   </section>;
 }
@@ -158,7 +159,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!api || busy || (!project.briefDraft && project.projectNotes===undefined && !project.briefDocuments && !project.planChat && !project.assets.length && !project.scenePlan?.length && !project.sceneGuide?.trim() && !project.scriptInput?.trim() && !project.title))
+    if (!api || busy || (!project.thumbnail && !project.briefDraft && project.projectNotes===undefined && !project.briefDocuments && !project.planChat && !project.assets.length && !project.scenePlan?.length && !project.sceneGuide?.trim() && !project.scriptInput?.trim() && !project.title))
       return;
     const timer = setTimeout(() => {
       api
@@ -1145,6 +1146,7 @@ function App() {
                         {!!error && !!project.beats.length && <button type="button" className="secondary" disabled={busy || backendBusy} onClick={()=>generate()}>
                           Thử lại dựng và xuất
                         </button>}
+                        <ThumbnailStudio key={project.id} project={project} apply={patch=>setProject(prev=>({...prev,...patch}))}/>
                         <PublishPanel p={project} edit={patch=>setProject(prev=>({...prev,...patch}))}/>
                         <div className="export-actions">
 
