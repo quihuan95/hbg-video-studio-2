@@ -1976,6 +1976,12 @@ body:has(.scene-dialog[open]) { overflow:hidden; }
 .thumb-log p {margin:0;max-width:88%;padding:10px 14px;background:white;border-radius:12px;align-self:flex-start;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .thumb-log .thumb-user {align-self:flex-end;background:#dce9fb;color:#164783}
 .thumb-log [role=alert] {color:#a72b21;background:#fff2f1}
+.thumb-question {font-size:14px;color:#25446c;margin:0}
+.thumb-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;min-width:0}
+.thumb-choices button {display:grid;gap:5px;align-content:start;justify-content:stretch;background:white;border:1px solid #cbd9eb;border-radius:8px;padding:6px;min-width:0;color:#164783;font-size:13px}
+.thumb-choices button:hover {border-color:#3474c3;background:#e7effb}
+.thumb-choices img,.thumb-choices span {width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:5px;background:#eff4fa;display:grid;place-items:center}
+.thumb-choices strong,.thumb-choices small {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-align:left}
 .thumb-input {background:white;border:1px solid #cbd9eb;border-radius:12px;padding:10px}
 .thumb-input:focus-within {border-color:#3474c3}
 .thumb-input textarea {width:100%;resize:vertical;border:none;box-shadow:none;outline:none;padding:4px;min-height:68px}

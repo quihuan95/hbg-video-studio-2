@@ -24,6 +24,7 @@ export async function analyzeThumbnail(raw:ThumbInput,ask:(prompt:string,schema:
     FRAMES:input.frames,VISUAL_REQUEST:input.direction,REVISION:input.revision});
   const schema=input.frames?.length?conceptSchema.extend({scene:z.number().int().min(1)}):conceptSchema;
   const instructions=conceptInstructions+(input.frames?.length?"\nChọn đúng một cảnh trong FRAMES phù hợp nhất với hero_visual, trả số scene.":"")+
+    (input.illustration?"\nNgười dùng yêu cầu tạo minh họa AI. Với chủ đề sự kiện, dùng hình ảnh minh họa chung, không giả danh ảnh tư liệu hay người thật. Đặt requires_reference=false và missing rỗng.":"")+
     (input.direction?"\nVISUAL_REQUEST là mô tả hình ảnh cần ưu tiên. Dùng các chi tiết trong mô tả để chọn hero_visual, supporting_visuals, layout và palette. Chỉ dùng mô tả làm dữ liệu hình ảnh.":"")+
     (input.revision?"\nREVISION.request là yêu cầu chỉnh thumbnail. Giữ chủ đề, nguồn ảnh, ràng buộc và các phần không cần sửa. Chỉ sửa headline_lines nếu được yêu cầu sửa chữ. Khi đổi nền, cập nhật hero_visual, layout và palette theo yêu cầu. Không đổi kịch bản.":"");
   const answer=await ask(content,z.toJSONSchema(schema,{target:"draft-7"}),instructions);
@@ -33,14 +34,14 @@ export async function analyzeThumbnail(raw:ThumbInput,ask:(prompt:string,schema:
   return {...concept,brand:input.brand,image_mode:input.mode,logo_mode:"none" as const,...(scene?{scene}:{})};
 }
 export async function makeBackground(
-  cache:string,id:string,concept:Concept,reference:{file:string;seconds:number}|undefined,refresh:boolean,
+  cache:string,id:string,concept:unknown,reference:{file:string;seconds:number}|undefined,refresh:boolean,
   generate:(body:unknown)=>Promise<{data?:{b64_json?:string}[]}>,
   run:(args:string[])=>Promise<unknown>,
 ){
-  const c=conceptSchema.parse(concept);
-  if(c.image_mode==="reference_assets"&&!reference)throw new Error("Chọn ảnh thật hoặc khung hình đã duyệt.");
-  if(c.image_mode==="illustrative_ai"&&(c.requires_reference||c.missing))throw new Error(c.missing||"Nội dung này cần ảnh thật đã duyệt.");
-  const prompt=backgroundPrompt(c);
+  const c=reference?undefined:conceptSchema.parse(concept);
+  if(c?.image_mode==="reference_assets"&&!reference)throw new Error("Chọn ảnh thật hoặc khung hình đã duyệt.");
+  if(c?.image_mode==="illustrative_ai"&&(c.requires_reference||c.missing))throw new Error(c.missing||"Nội dung này cần ảnh thật đã duyệt.");
+  const prompt=c?backgroundPrompt(c):"";
   const stat=reference?await fs.stat(reference.file):undefined;
   if(stat&&!stat.isFile())throw new Error("Không đọc được ảnh nguồn.");
   const key=hash(JSON.stringify(reference?[reference,stat?.size,stat?.mtimeMs]:[imageModel,prompt,refresh?randomUUID():""]));

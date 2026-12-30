@@ -7,7 +7,9 @@ import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
 import {ThumbnailStudio} from "./ThumbnailStudio";
-import {chatThumbnail} from "./thumbnail-chat";
+import {chatThumbnail,selectScene,type SceneChoices} from "./thumbnail-chat";
+import type {CoverScene} from "../shared/thumbnail-scenes";
+import {searchKey} from "../shared/stock-labels";
 import {thumbnailRequest} from "../shared/thumbnail";
 import {addSources,selectSources} from "../shared/project-sources";
 import {stockChoices,stockRequest} from "../shared/stock-chat";
@@ -95,6 +97,7 @@ function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
 }
 
 function App() {
+  const [thumbChoices,setThumbChoices]=useState<SceneChoices>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(createProject);
   const [brand, setBrand] = useState<Partial<Project>>({});
@@ -418,20 +421,32 @@ function App() {
     const brief=pending&&pending!==request?pending+"\n"+request:request;
     return {input:{...scoped,pendingStock:undefined,briefDraft:brief},stock:true};
   }
-  function discuss(reference?:string, pasted?:string){
+  function discuss(reference?:string, pasted?:string,frame?:CoverScene){
     const request=(pasted ?? project.briefDraft)?.trim();
     if(!request)return;
     void run(async()=>{
       const previous=project.planChat?.turns.at(-1);
-      const edit=thumbnailRequest(request,!!project.thumbnail&&!!previous&&
-        (!!thumbnailRequest(previous.request)||previous.reply.includes("thumbnail")));
+      const inThumbnailChat=!!previous&&(!!thumbnailRequest(previous.request)||previous.reply.includes("thumbnail"));
+      const edit=thumbnailRequest(request,inThumbnailChat||!!project.thumbnail&&/^(?:chon|lay|dung|tim) canh\b/.test(searchKey(request)));
       if(edit){
         setNotice("Đang chỉnh thumbnail…");
         let thumbnail=project.thumbnail;
         let reply:string;
         try{
-          thumbnail=await chatThumbnail(api!,project,edit,request);
-          reply=thumbnail.background===project.thumbnail?.background?"Đã sửa chữ thumbnail và giữ nguyên nền.":"Đã cập nhật thumbnail · "+thumbnail.source;
+          if(!frame&&(edit.scene||edit.query!==undefined)){
+            const result=await selectScene(api!,project,edit,request);
+            if(result.choices)setThumbChoices(result.choices);
+            frame=result.frame;
+          }
+          if(!frame&&(edit.scene||edit.query!==undefined)){
+            reply="Chọn cảnh cho thumbnail bên dưới.";
+          }else{
+            const direction=!frame&&/\b(?:tao|gen|ve) (?:anh|hinh|nen|minh hoa)\b/.test(searchKey(request))?request:undefined;
+            thumbnail=await chatThumbnail(api!,project,edit,request,{frame,direction});
+            setThumbChoices(undefined);
+            reply=frame?"Đã cập nhật thumbnail · "+frame.name:thumbnail.background===project.thumbnail?.background?
+              "Đã sửa chữ thumbnail và giữ nguyên nền.":"Đã cập nhật thumbnail · "+thumbnail.source;
+          }
         }catch(e){
           reply="Chưa thể sửa thumbnail. "+(e as Error).message.replace(/^Error invoking remote method .*?Error: /,"");
         }
@@ -893,6 +908,8 @@ function App() {
                       <>
                         <section className="card">
                           <PlanChatPanel key={project.id} project={project} projects={projects}
+                            choices={thumbChoices?.projectId===project.id?thumbChoices:undefined}
+                            choose={frame=>discuss(undefined,thumbChoices?.request,frame)}
                             change={patch=>setProject(p=>p.id===project.id?{...p,...patch}:p)} send={discuss}/>
                             <div className="missing-footage-actions">
                               <ProjectSources project={project} busy={busy||backendBusy} apply={applySources}/>

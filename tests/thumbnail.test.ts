@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {backgroundPrompt,conceptSchema,headlineLayout,thumbnailDescription,thumbnailScript,thumbnailRequest,thumbnailFrames} from "../shared/thumbnail";
+import {additionalFrames,sceneQuery,matchScenes} from "../shared/thumbnail-scenes";
 import {createProject} from "../shared/types";
 
 test("thumbnail prefers the active cover description and preserves multiline cells",()=>{
@@ -56,4 +57,21 @@ test("only usable cuts are offered for a real cover, with the original scene num
   p.beats=[{...beat,id:"missing",missingFootage:{suggestedFootage:"",reason:"",reanalyzeSuggestion:""}},beat];
   const frames=thumbnailFrames(p);
   assert.deepEqual(frames.map(f=>[f.scene,f.seconds]),[[2,6.8]]);
+});
+
+test("requested guest footage uses visual evidence, not narration or a hotel name",()=>{
+  const p=createProject();
+  const asset={id:"a",name:"A.mp4",path:"A.mp4",kind:"video" as const,durationMs:8000,width:1920,height:1080};
+  p.assets=[asset,{...asset,id:"b",name:"Khách sạn.mp4",path:"B.mp4"},{...asset,id:"c",name:"Đoàn khách.mp4",path:"C.mp4"}];
+  const beat={id:"1",assetId:"a",voice:"Khách hàng",caption:"",overlay:"",sourceInMs:0,durationMs:3000};
+  p.beats=[{...beat,sceneDescription:"Sân khấu"},{...beat,id:"2",assetId:"b",sceneDescription:"Khách sạn"},
+    {...beat,id:"3",sceneDescription:"Đại biểu vỗ tay",sourceInMs:4000,sceneCodes:["SC09"]}];
+  const frames=thumbnailFrames(p);
+  assert.equal(sceneQuery("Chọn cảnh khách đi"),"khach");
+  assert.equal(sceneQuery("Dùng cảnh có khách làm thumbnail"),"khach");
+  assert.equal(sceneQuery("Tạo ảnh cảnh khách"),undefined);
+  assert.deepEqual(matchScenes(frames,"khach").map(f=>f.scene),[3]);
+  assert.deepEqual(matchScenes(frames,"khach san").map(f=>f.scene),[2]);
+  assert.deepEqual(matchScenes(frames,"sc09").map(f=>f.scene),[3]);
+  assert.deepEqual(matchScenes(additionalFrames(p,[],frames),"khach").map(f=>f.file),["C.mp4"]);
 });

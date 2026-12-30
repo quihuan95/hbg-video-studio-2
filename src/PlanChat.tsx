@@ -1,4 +1,7 @@
 import React,{useEffect,useRef,useState} from "react";
+import {ThumbnailChoices} from "./ThumbnailChoices";
+import type {CoverScene} from "../shared/thumbnail-scenes";
+import type {SceneChoices} from "./thumbnail-chat";
 import {Send,Sparkles,X} from "lucide-react";
 import {previousPlans} from "../shared/plan-memory";
 import type {Project,StockItem} from "../shared/types";
@@ -35,7 +38,8 @@ function StockChoices({request,send}:{request:string;send:(message:string)=>void
   </div>;
 }
 
-export function PlanChatPanel({project:p,projects,change,send}:{
+export function PlanChatPanel({project:p,projects,change,send,choices,choose}:{
+  choices?:SceneChoices;choose:(frame:CoverScene)=>void;
   project:Project; projects:Project[]; change:(patch:Partial<Project>)=>void;
   send:(reference?:string,pasted?:string)=>void;
 }){
@@ -59,6 +63,7 @@ export function PlanChatPanel({project:p,projects,change,send}:{
         <small>Nhắn “Đổi chữ thumbnail thành…” hoặc “Dùng cảnh 2 làm ảnh bìa”.</small>
       </div>
     </div>}
+    {choices&&<ThumbnailChoices key={choices.request} project={p} choices={choices} choose={choose}/>}
     {p.pendingStock&&<StockChoices key={p.pendingStock} request={p.pendingStock} send={message=>send(undefined,message)}/>}
     {!!docs.length && <div className="project-docs">
       <b>Tài liệu riêng của dự án</b>

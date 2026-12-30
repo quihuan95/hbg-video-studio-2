@@ -55,6 +55,7 @@ const api: StudioApi = {
   libraryAudio: kind => ipcRenderer.invoke("sound:library",kind),
   previewCover:p=>ipcRenderer.invoke("publication:cover",p),
   analyzeThumbnail:input=>ipcRenderer.invoke("thumbnail:analyze",input),
+  matchThumbnailScenes:(project,query,frames)=>ipcRenderer.invoke("thumbnail:match",project,query,frames),
   thumbnailBackground:(project,concept,source,refresh)=>ipcRenderer.invoke("thumbnail:background",project,concept,source,refresh),
   chooseThumbnailSource:()=>ipcRenderer.invoke("thumbnail:source"),
   saveThumbnail:(id,bytes)=>ipcRenderer.invoke("thumbnail:save",id,bytes),
