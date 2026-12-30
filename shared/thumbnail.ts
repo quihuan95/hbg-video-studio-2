@@ -1,3 +1,4 @@
+import {table} from "./sheet-plan";
 import {z} from "zod";
 import type {Project} from "./types";
 import {searchKey} from "./stock-labels";
@@ -16,6 +17,7 @@ export type Concept=z.infer<typeof conceptSchema>;
 export const thumbnailInput=z.object({
   script:z.string().trim().min(1).max(20000),brand:z.enum(brands),mode:z.enum(modes),
   headline:z.string().trim().max(160),
+  direction:z.string().trim().min(1).max(2000).optional(),
   revision:z.object({request:z.string().max(2000),previous:conceptSchema,headline:z.string().max(160)}).optional(),
   frames:z.array(z.object({scene:z.number().int().min(1),visual:z.string().max(300)})).max(200).optional(),
 }).strict();
@@ -25,6 +27,8 @@ export const thumbnailSchema=z.object({
   background:z.string().max(32768),file:z.string().max(32768),
   source:z.string().max(512),script:z.string().max(20000),
   scene:z.number().int().min(1).optional(),
+  frame:z.string().max(32768).optional(),
+  turns:z.array(z.object({request:z.string().max(2000),reply:z.string().max(500)})).max(12).optional(),
   style:z.object({color:z.string().regex(/^#[a-f0-9]{6}$/i),scale:z.number().min(.65).max(1.25)}).optional(),
 }).strict();
 export type Thumbnail=z.infer<typeof thumbnailSchema>;
@@ -61,6 +65,33 @@ export function thumbnailRequest(message:string,previousWasThumbnail=false){
   const scale=/\b(?:to|lon) hon\b/.test(text)?1.15:/\bnho hon\b/.test(text) ? .85 : undefined;
   return {headline,scene:scene?Number(scene[1]):undefined,background:background||!!scene,
     color:color?colors[color]:undefined,scale};
+}
+
+export function thumbnailDescription(p:Project){
+  const docs=p.briefDocuments?.filter(d=>d.enabled).map(d=>d.text)??[];
+  const texts=docs.length?docs:[p.scriptInput??""];
+  const labels=/^(?:(?:mo ta|prompt|description|y tuong|hinh anh) )?(?:thumbnail|thumb|anh bia|cover)(?: (?:mo ta|prompt|description|y tuong|tiktok))?$/;
+  const visuals=/^(?:mo ta hinh anh|mo ta anh|visual|visuals|image prompt|mo ta|description|des|desc)$/;
+  for(const pattern of [labels,visuals]){
+    const values=new Set<string>();
+    for(const text of texts){
+      let rows:string[][];
+      try{rows=table(text);}catch{continue;}
+      for(const [index,row] of rows.entries()){
+        for(const [col,cell] of row.entries()){
+          const [label,...rest]=cell.split(":");
+          if(!pattern.test(searchKey(label)))continue;
+          if(rest.length)values.add(rest.join(":").trim());
+          else if(row.length===2&&col===0&&row[1]&&(rows.length===1||!rows[index+1]?.[0])&&!visuals.test(searchKey(row[1])))
+            values.add(row[1]);
+          else for(const next of rows.slice(index+1))if(next[col])values.add(next[col]);
+        }
+      }
+    }
+    const description=[...values].filter(Boolean).join("\n");
+    if(description)return description.slice(0,2000);
+  }
+  return p.postDescription?.trim().slice(0,2000);
 }
 
 export function thumbnailScript(p:Project){

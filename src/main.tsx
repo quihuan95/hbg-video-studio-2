@@ -82,20 +82,9 @@ import { withBrand } from "../shared/video";
 
 function PublishPanel({p,edit}:{p:Project;edit:(patch:Partial<Project>)=>void}){
   const {title,description}=publication(p);
-  const [image,setImage]=useState("");
-  const [message,setMessage]=useState("");
-  useEffect(()=>{
-    let current=true;
-    setImage("");setMessage("Đang chọn khung hình…");
-    const id=setTimeout(()=>api?.previewCover(p).then(file=>{
-      if(current)setImage(file);
-    }).catch(error=>{if(current)setMessage((error as Error).message);}),450);
-    return ()=>{current=false;clearTimeout(id);};
-  },[p.id,p.ratio,p.beats,p.assets,title,p.thumbnail]);
   return <section className="publish-panel">
-    <div className="cover-preview">{image?<img alt="Ảnh bìa video" src={media(image)}/>:message}</div>
     <div className="post-fields">
-      <div><h3>Ảnh bìa và nội dung đăng</h3>
+      <div><h3>Nội dung đăng</h3>
         <button type="button" className="secondary" disabled={p.postTitle===undefined&&p.postDescription===undefined}
           onClick={()=>edit({postTitle:undefined,postDescription:undefined})}>Dùng bản tự động</button></div>
       <label>Tiêu đề<input value={title} maxLength={160} onChange={e=>edit({postTitle:e.target.value})}/></label>
@@ -1180,7 +1169,7 @@ function App() {
                         {!!error && !!project.beats.length && <button type="button" className="secondary" disabled={busy || backendBusy} onClick={()=>generate()}>
                           Thử lại dựng và xuất
                         </button>}
-                        <ThumbnailStudio key={project.id} project={project} apply={patch=>setProject(prev=>({...prev,...patch}))}/>
+                        <ThumbnailStudio key={project.id} project={project} run={run} apply={patch=>setProject(prev=>({...prev,...patch}))}/>
                         <PublishPanel p={project} edit={patch=>setProject(prev=>({...prev,...patch}))}/>
                         <div className="export-actions">
 

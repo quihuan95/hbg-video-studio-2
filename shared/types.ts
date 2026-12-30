@@ -200,8 +200,9 @@ export interface StudioApi {
   thumbnailBackground(project:Project,concept:import("./thumbnail").Concept,source?:{file:string;seconds:number},refresh?:boolean):Promise<string>;
   chooseThumbnailSource():Promise<string|undefined>;
   saveThumbnail(id:string,bytes:Uint8Array):Promise<string>;
+  thumbnailLogo(file:string):Promise<string>;
   thumbnailData(id:string,file:string):Promise<string>;
-  downloadThumbnail(id:string,file:string,name:string):Promise<string|undefined>;
+  downloadThumbnail(id:string,file:string,name:string,framed?:boolean):Promise<string|undefined>;
   previewSound(p: Project): Promise<string>;
   outroInfo(file: string): Promise<number>;
   settings(): Promise<SettingsStatus>;

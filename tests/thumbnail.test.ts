@@ -1,7 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {backgroundPrompt,conceptSchema,headlineLayout,thumbnailScript,thumbnailRequest,thumbnailFrames} from "../shared/thumbnail";
+import {backgroundPrompt,conceptSchema,headlineLayout,thumbnailDescription,thumbnailScript,thumbnailRequest,thumbnailFrames} from "../shared/thumbnail";
 import {createProject} from "../shared/types";
+
+test("thumbnail prefers the active cover description and preserves multiline cells",()=>{
+  const p=createProject();
+  p.briefDocuments=[
+    {name:"Khác",enabled:false,text:"Thumbnail: Sai"},
+    {name:"Kịch bản",enabled:true,text:'Title\tDescription\tMô tả thumbnail\nHạ Long\tDu lịch\t"Vịnh lúc hoàng hôn\nThuyền buồm"'},
+  ];
+  assert.equal(thumbnailDescription(p),"Vịnh lúc hoàng hôn\nThuyền buồm");
+  p.briefDocuments[1].text="Mô tả ảnh bìa: Mặt biển xanh";
+  assert.equal(thumbnailDescription(p),"Mặt biển xanh");
+  p.briefDocuments[1].text="Title\tDescription\nHạ Long\tCảnh biển";
+  assert.equal(thumbnailDescription(p),"Cảnh biển");
+});
 
 test("thumbnail uses the active script and leaves headline and logo out of the image request",()=>{
   const p=createProject();

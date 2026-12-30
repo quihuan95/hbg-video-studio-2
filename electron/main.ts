@@ -1643,6 +1643,13 @@ app
       },args=>processFile(ffmpeg(),args,controller?.signal));
       return grant(file);
     }));
+    handle("thumbnail:logo",async(file)=>{
+      const source=check(z.string().parse(file));
+      if(!/\.(png|jpg)$/i.test(source)||(await fs.stat(source)).size>16*1024*1024)
+        throw new Error("Chọn khung logo PNG hoặc JPG tối đa 16 MB.");
+      const mime=source.toLowerCase().endsWith(".png")?"image/png":"image/jpeg";
+      return "data:"+mime+";base64,"+(await fs.readFile(source)).toString("base64");
+    });
     handle("thumbnail:data",async(id,file)=>{
       const source=check(thumbPath(cacheDir(),z.string().uuid().parse(id),z.string().parse(file),"base"));
       return "data:image/png;base64,"+(await fs.readFile(source)).toString("base64");
@@ -1651,10 +1658,10 @@ app
       if(!(bytes instanceof Uint8Array)||bytes.byteLength>16*1024*1024)throw new Error("Ảnh quá lớn hoặc không hợp lệ.");
       return grant(await saveThumbnail(cacheDir(),z.string().uuid().parse(id),bytes));
     });
-    handle("thumbnail:download",async(id,file,name)=>{
+    handle("thumbnail:download",async(id,file,name,framed)=>{
       const source=check(thumbPath(cacheDir(),z.string().uuid().parse(id),z.string().parse(file),"cover"));
       const stem=z.string().max(300).parse(name).normalize("NFC").replace(/[^\p{L}\p{N}]+/gu,"_").slice(0,100);
-      const result=await dialog.showSaveDialog(win,{defaultPath:stem+"_TikTok_9x16_NoLogo.png",filters:[{name:"PNG",extensions:["png"]}]});
+      const result=await dialog.showSaveDialog(win,{defaultPath:stem+"_TikTok_9x16"+(framed===true?"":"_NoLogo")+".png",filters:[{name:"PNG",extensions:["png"]}]});
       if(!result.filePath||result.canceled)return;
       await fs.copyFile(source,result.filePath);
       return result.filePath;

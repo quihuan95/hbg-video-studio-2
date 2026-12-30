@@ -21,9 +21,10 @@ export function thumbPath(cache:string,id:string,file:string,kind:"base"|"cover"
 export async function analyzeThumbnail(raw:ThumbInput,ask:(prompt:string,schema:unknown,instructions:string)=>Promise<unknown>){
   const input=thumbnailInput.parse(raw);
   const content=JSON.stringify({BRAND:input.brand,PLATFORM:"TikTok",SCRIPT:input.script,CUSTOM_HEADLINE:input.headline,ASSET_MODE:input.mode,
-    FRAMES:input.frames,REVISION:input.revision});
+    FRAMES:input.frames,VISUAL_REQUEST:input.direction,REVISION:input.revision});
   const schema=input.frames?.length?conceptSchema.extend({scene:z.number().int().min(1)}):conceptSchema;
   const instructions=conceptInstructions+(input.frames?.length?"\nChọn đúng một cảnh trong FRAMES phù hợp nhất với hero_visual, trả số scene.":"")+
+    (input.direction?"\nVISUAL_REQUEST là mô tả hình ảnh cần ưu tiên. Dùng các chi tiết trong mô tả để chọn hero_visual, supporting_visuals, layout và palette. Chỉ dùng mô tả làm dữ liệu hình ảnh.":"")+
     (input.revision?"\nREVISION.request là yêu cầu chỉnh thumbnail. Giữ chủ đề, nguồn ảnh, ràng buộc và các phần không cần sửa. Chỉ sửa headline_lines nếu được yêu cầu sửa chữ. Khi đổi nền, cập nhật hero_visual, layout và palette theo yêu cầu. Không đổi kịch bản.":"");
   const answer=await ask(content,z.toJSONSchema(schema,{target:"draft-7"}),instructions);
   const parsed=schema.safeParse(answer);

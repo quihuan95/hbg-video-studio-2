@@ -13,7 +13,7 @@ export function repairSheetText(text:string) {
 }
 
 // sheet_to_csv uses tabs, doubled quotes and quoted multiline cells.
-function table(text:string) {
+export function table(text:string) {
   const rows:string[][]=[];
   let row:string[]=[],cell="",quoted=false;
   for(let i=0;i<=text.length;i++){
