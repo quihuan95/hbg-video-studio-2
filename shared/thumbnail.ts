@@ -1,5 +1,6 @@
 import {z} from "zod";
 import type {Project} from "./types";
+import {searchKey} from "./stock-labels";
 
 export const brands=["The HBG","The HBG M.I.C.E","The HBG Tourist","The HBG Hospitality"] as const;
 export const modes=["reference_assets","illustrative_ai"] as const;
@@ -15,14 +16,52 @@ export type Concept=z.infer<typeof conceptSchema>;
 export const thumbnailInput=z.object({
   script:z.string().trim().min(1).max(20000),brand:z.enum(brands),mode:z.enum(modes),
   headline:z.string().trim().max(160),
+  revision:z.object({request:z.string().max(2000),previous:conceptSchema,headline:z.string().max(160)}).optional(),
+  frames:z.array(z.object({scene:z.number().int().min(1),visual:z.string().max(300)})).max(200).optional(),
 }).strict();
 export type ThumbInput=z.infer<typeof thumbnailInput>;
 export const thumbnailSchema=z.object({
   concept:conceptSchema,headline:z.string().trim().min(1).max(160),
   background:z.string().max(32768),file:z.string().max(32768),
   source:z.string().max(512),script:z.string().max(20000),
+  scene:z.number().int().min(1).optional(),
+  style:z.object({color:z.string().regex(/^#[a-f0-9]{6}$/i),scale:z.number().min(.65).max(1.25)}).optional(),
 }).strict();
 export type Thumbnail=z.infer<typeof thumbnailSchema>;
+
+export function thumbnailFrames(p:Project){
+  const assets=new Map(p.assets.filter(a=>!a.error&&!a.placeholder).map(a=>[a.id,a]));
+  return p.beats.flatMap((b,i)=>{
+    const asset=assets.get(b.assetId);
+    if(!asset||b.missingFootage||b.placeholderFor)return [];
+    const seconds=asset.kind==="image"?0:Math.min(b.sourceInMs+b.durationMs*.45,asset.durationMs-1)/1000;
+    if(seconds<0)return [];
+    return [{scene:i+1,file:asset.path,seconds,name:"Cảnh "+(i+1)+" · "+asset.name,
+      visual:[b.sceneDescription,b.planSegment,b.overlay,b.voice].filter(Boolean).join(" · ").slice(0,300)}];
+  });
+}
+
+export function thumbnailRequest(message:string,previousWasThumbnail=false){
+  if(/\bthấy\b/i.test(message)&&!/\b(?:sửa|đổi|làm|chỉnh|tạo|thay)\b/iu.test(message))return;
+  if(/đừng\s+(?:sửa|đổi|thay|tạo|làm)/iu.test(message))return;
+  const text=searchKey(message);
+  const named=/\b(?:thumb(?:nail)?|anh bia|bia video|cover)\b/.test(text);
+  const change=/\b(?:sua|doi|thay|tao|lam|viet|chinh|rut gon|bo|them|dung|lay|gen|chon|giu|de|cho|khong ung|khong thich)\b/.test(text);
+  if(!named&&!(previousWasThumbnail&&/\b(?:chu|tieu de|headline|nen|mau|hinh|anh|font)\b/.test(text)))return;
+  if(!change&&!/\b(?:to hon|nho hon|ngan hon|sang hon|toi hon)\b/.test(text))return;
+  if(/\b(?:khong|dung bao gio) (?:tao|sua|doi|thay)\b/.test(text))return;
+  const scene=text.match(/\bcanh (\d+)\b/);
+  const background=/\b(?:nen|khung hinh|hinh anh|anh khac|hinh khac|tao lai|gen lai|lam lai|doi anh|doi hinh|doi canh|khong ung|khong thich|thumbnail khac|thumb khac|anh bia khac)\b/.test(text)
+    && !/\b(?:giu (?:nguyen )?nen|khong (?:doi|thay) nen)\b/.test(text);
+  const literal=message.match(/(?:chữ|tiêu đề|headline|text|thumbnail|thumb|ảnh bìa)(?:\s+(?:trên|của)\s+(?:thumbnail|thumb|ảnh bìa))?\s*(?:thành|là|sang|:)\s*([\s\S]+)$/iu)?.[1].trim();
+  const quoted=!background||/\b(?:chu|tieu de|headline|text)\b/.test(text)?message.match(/[“"]([^”"]+)[”"]/u)?.[1]:undefined;
+  const headline=(quoted||literal)?.replace(/^["“]|["”]$/g,"").trim();
+  const color=text.match(/\bchu (?:mau )?(vang|trang|do|xanh duong|xanh la)\b/)?.[1];
+  const colors:Record<string,string>={vang:"#FFD34D",trang:"#FFFFFF",do:"#FF6666","xanh duong":"#78C7FF","xanh la":"#65F8AD"};
+  const scale=/\b(?:to|lon) hon\b/.test(text)?1.15:/\bnho hon\b/.test(text) ? .85 : undefined;
+  return {headline,scene:scene?Number(scene[1]):undefined,background:background||!!scene,
+    color:color?colors[color]:undefined,scale};
+}
 
 export function thumbnailScript(p:Project){
   const docs=p.briefDocuments?.filter(d=>d.enabled).map(d=>d.text).join("\n\n");

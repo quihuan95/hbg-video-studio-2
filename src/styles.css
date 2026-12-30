@@ -1713,6 +1713,9 @@ body:has(.scene-dialog[open]) { overflow:hidden; }
 .stock-grid details p,.stock-use { margin:10px 0; }
 
 .brief-chat.card { padding:0; margin:0; box-shadow:none; border:none; }
+.chat-thumbnail {display:flex;align-items:center;gap:16px;margin:14px 0;min-width:0}
+.chat-thumbnail img {width:112px;aspect-ratio:9/16;object-fit:contain;border-radius:var(--ui-radius)}
+.chat-thumbnail small {display:block;margin-top:6px;color:#526a87;line-height:1.5;overflow-wrap:anywhere}
 .chat-stock { margin:12px 0; }
 .chat-stock-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:8px; margin:8px 0; }
 .chat-stock-list button { display:flex; align-items:center; gap:10px; padding:8px; background:#f2f6fb; color:#223f61; border:0; border-radius:var(--ui-radius); text-align:left; cursor:pointer; }

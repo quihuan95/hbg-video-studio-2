@@ -53,6 +53,12 @@ export function PlanChatPanel({project:p,projects,change,send}:{
     {!!turns.length && <div className="brief-log" ref={log} role="log">{turns.map((turn,i)=><React.Fragment key={i}>
       <p>{turn.request}</p><p>{turn.reply}</p>
     </React.Fragment>)}</div>}
+    {p.thumbnail&&<div className="chat-thumbnail">
+      <img src={"hbg-media://local/"+encodeURIComponent(p.thumbnail.file)} alt="Thumbnail của dự án"/>
+      <div><strong>Thumbnail TikTok</strong><small>{p.thumbnail.source}</small>
+        <small>Nhắn “Đổi chữ thumbnail thành…” hoặc “Dùng cảnh 2 làm ảnh bìa”.</small>
+      </div>
+    </div>}
     {p.pendingStock&&<StockChoices key={p.pendingStock} request={p.pendingStock} send={message=>send(undefined,message)}/>}
     {!!docs.length && <div className="project-docs">
       <b>Tài liệu riêng của dự án</b>

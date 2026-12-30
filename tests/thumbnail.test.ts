@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {backgroundPrompt,conceptSchema,headlineLayout,thumbnailScript} from "../shared/thumbnail";
+import {backgroundPrompt,conceptSchema,headlineLayout,thumbnailScript,thumbnailRequest,thumbnailFrames} from "../shared/thumbnail";
 import {createProject} from "../shared/types";
 
 test("thumbnail uses the active script and leaves headline and logo out of the image request",()=>{
@@ -22,4 +22,25 @@ test("Vietnamese headline fits the safe width without dropping accents or replac
   assert.equal(layout.lines.join("\n"),headline);
   assert.ok(layout.lines.every((line,i)=>measure(line,layout.size*(i?1:1.1))<=920));
   assert.throws(()=>headlineLayout("A".repeat(120),measure),/quá dài/);
+});
+
+test("chat routes cover edits without treating script changes as thumbnail edits",()=>{
+  assert.equal(thumbnailRequest("Đổi chữ thumbnail thành “ĐẸP NHẤT HÀNH TINH”")?.headline,"ĐẸP NHẤT HÀNH TINH");
+  assert.equal(thumbnailRequest("Sửa chữ ngắn hơn",true)?.background,false);
+  assert.equal(thumbnailRequest("Dùng cảnh 2 làm ảnh bìa")?.scene,2);
+  assert.equal(thumbnailRequest("Đổi nền thumbnail sáng hơn")?.background,true);
+  assert.equal(thumbnailRequest("Chỉnh thumbnail, giữ nguyên nền, chữ to hơn")?.background,false);
+  assert.equal(thumbnailRequest("Tôi không ưng thumbnail này")?.background,true);
+  assert.equal(thumbnailRequest("Sửa lời đọc cảnh 2",true),undefined);
+  assert.equal(thumbnailRequest("Bạn thấy thumbnail thế nào?"),undefined);
+  assert.equal(thumbnailRequest("Không đổi thumbnail"),undefined);
+});
+
+test("only usable cuts are offered for a real cover, with the original scene number",()=>{
+  const p=createProject();
+  p.assets=[{id:"a",name:"Gala.mp4",path:"Gala.mp4",kind:"video",durationMs:12000,width:1920,height:1080}];
+  const beat={id:"b",voice:"",caption:"",overlay:"",assetId:"a",sourceInMs:5000,durationMs:4000};
+  p.beats=[{...beat,id:"missing",missingFootage:{suggestedFootage:"",reason:"",reanalyzeSuggestion:""}},beat];
+  const frames=thumbnailFrames(p);
+  assert.deepEqual(frames.map(f=>[f.scene,f.seconds]),[[2,6.8]]);
 });

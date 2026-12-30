@@ -7,6 +7,8 @@ import {publication} from "../shared/publication";
 import {projectOnly} from "../shared/project-sources";
 import {ProjectSources} from "./ProjectSources";
 import {ThumbnailStudio} from "./ThumbnailStudio";
+import {chatThumbnail} from "./thumbnail-chat";
+import {thumbnailRequest} from "../shared/thumbnail";
 import {addSources,selectSources} from "../shared/project-sources";
 import {stockChoices,stockRequest} from "../shared/stock-chat";
 import {parseProjectSources} from "../shared/footage-paths";
@@ -431,6 +433,26 @@ function App() {
     const request=(pasted ?? project.briefDraft)?.trim();
     if(!request)return;
     void run(async()=>{
+      const previous=project.planChat?.turns.at(-1);
+      const edit=thumbnailRequest(request,!!project.thumbnail&&!!previous&&
+        (!!thumbnailRequest(previous.request)||previous.reply.includes("thumbnail")));
+      if(edit){
+        setNotice("Đang chỉnh thumbnail…");
+        let thumbnail=project.thumbnail;
+        let reply:string;
+        try{
+          thumbnail=await chatThumbnail(api!,project,edit,request);
+          reply=thumbnail.background===project.thumbnail?.background?"Đã sửa chữ thumbnail và giữ nguyên nền.":"Đã cập nhật thumbnail · "+thumbnail.source;
+        }catch(e){
+          reply="Chưa thể sửa thumbnail. "+(e as Error).message.replace(/^Error invoking remote method .*?Error: /,"");
+        }
+        const turns=[...(project.planChat?.turns??[]),{request,reply}].slice(-30);
+        const next={...project,thumbnail,briefDraft:"",planChat:{...project.planChat,turns}};
+        await api!.save(next);
+        setProject(next);
+        setNotice("");
+        return;
+      }
       const selection=await chooseStock(request);
       if(!selection)return;
       const {input,stock}=selection;
@@ -498,7 +520,19 @@ function App() {
     const built=await api!.applyPlan(next);
     setProject(built);
     setProjects(previous=>[built,...previous.filter(item=>item.id!==built.id)]);
-    setNotice("Đã lắp "+built.beats.length+" cảnh. Bạn có thể chỉnh tiếp trong chat.");
+    const notice="Đã lắp "+built.beats.length+" cảnh.";
+    if(built.thumbnail){setNotice(notice+" Đã giữ thumbnail hiện tại.");return;}
+    setNotice(notice+" Đang tạo thumbnail…");
+    try{
+      const thumbnail=await chatThumbnail(api!,built);
+      const ready={...built,thumbnail};
+      await api!.save(ready);
+      setProject(ready);
+      setProjects(previous=>[ready,...previous.filter(item=>item.id!==ready.id)]);
+      setNotice(notice+" Đã tạo thumbnail. Nhắn trong chat để chỉnh.");
+    }catch(e){
+      setNotice(notice+" Chưa tạo được thumbnail. "+(e as Error).message.replace(/^Error invoking remote method .*?Error: /,""));
+    }
   }
   async function generate(input = project, exportReviewed = false) {
     await run(async () => {

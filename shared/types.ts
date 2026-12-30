@@ -196,7 +196,7 @@ export interface StudioApi {
   brandDefaults(): Promise<Pick<Project, "logo" | "outro" | "outroDurationMs">>;
   libraryAudio(kind?: "music"|"sfx"):Promise<import("./mix").AudioItem[]>;
   previewCover(p:Project):Promise<string>;
-  analyzeThumbnail(input:import("./thumbnail").ThumbInput):Promise<import("./thumbnail").Concept>;
+  analyzeThumbnail(input:import("./thumbnail").ThumbInput):Promise<import("./thumbnail").Concept & {scene?:number}>;
   thumbnailBackground(project:Project,concept:import("./thumbnail").Concept,source?:{file:string;seconds:number},refresh?:boolean):Promise<string>;
   chooseThumbnailSource():Promise<string|undefined>;
   saveThumbnail(id:string,bytes:Uint8Array):Promise<string>;

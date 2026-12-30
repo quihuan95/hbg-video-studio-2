@@ -1,12 +1,14 @@
 import React,{useEffect,useRef,useState} from "react";
 import "@fontsource/be-vietnam-pro/900.css";
 import type {Project,BriefSource} from "../shared/types";
-import {brands,headlineLayout,thumbnailBrand,thumbnailScript,type ThumbInput} from "../shared/thumbnail";
+import {brands,headlineLayout,thumbnailBrand,thumbnailScript,thumbnailFrames,type ThumbInput,type Thumbnail} from "../shared/thumbnail";
 
 const font=(size:number)=>"900 "+size+'px "Be Vietnam Pro", "Noto Sans", Arial, sans-serif';
-function paint(canvas:HTMLCanvasElement,image:HTMLImageElement,headline:string){
+function paint(canvas:HTMLCanvasElement,image:HTMLImageElement,headline:string,style?:Thumbnail["style"]){
   const ctx=canvas.getContext("2d")!;
-  const {lines,size}=headlineLayout(headline,(line,n)=>{ctx.font=font(n);return ctx.measureText(line).width;});
+  const layout=headlineLayout(headline,(line,n)=>{ctx.font=font(n);return ctx.measureText(line).width;});
+  const {lines}=layout;
+  const size=Math.min(layout.size,Math.round(100*(style?.scale??1)));
   ctx.drawImage(image,0,0,1080,1920);
   const shade=ctx.createLinearGradient(0,430,0,1400);
   shade.addColorStop(0,"#08183800");shade.addColorStop(.36,"#071736b8");
@@ -19,7 +21,7 @@ function paint(canvas:HTMLCanvasElement,image:HTMLImageElement,headline:string){
   ctx.shadowColor="#0009";ctx.shadowBlur=16;ctx.shadowOffsetY=5;
   const gap=size*1.38;
   lines.forEach((line,i)=>{
-    ctx.fillStyle=i===0?"#FFD34D":"#FFFFFF";
+    ctx.fillStyle=style?.color??(i===0?"#FFD34D":"#FFFFFF");
     ctx.font=font(i===0?size*1.1:size);
     ctx.fillText(line,540,907+(i-(lines.length-1)/2)*gap);
   });
@@ -30,6 +32,16 @@ async function png(canvas:HTMLCanvasElement){
   return new Uint8Array(await blob.arrayBuffer());
 }
 type Source={file:string;seconds:number;name:string};
+export async function renderThumbnail(id:string,background:string,headline:string,style?:Thumbnail["style"]){
+  const api=window.studio!;
+  const image=new Image();
+  image.src=await api.thumbnailData(id,background);
+  await Promise.all([image.decode(),document.fonts.load(font(100),headline.normalize("NFC"))]);
+  const canvas=document.createElement("canvas");
+  canvas.width=1080;canvas.height=1920;
+  paint(canvas,image,headline,style);
+  return api.saveThumbnail(id,await png(canvas));
+}
 export function ThumbnailStudio({project:p,apply}:{project:Project;apply:(patch:Partial<Project>)=>void}){
   const api=window.studio!;
   const saved=p.thumbnail;
@@ -47,11 +59,7 @@ export function ThumbnailStudio({project:p,apply}:{project:Project;apply:(patch:
   const canvas=useRef<HTMLCanvasElement>(null);
   const [image,setImage]=useState<HTMLImageElement>();
   const assets=p.assets.filter(a=>!a.error&&!a.placeholder);
-  const frames=p.beats.flatMap((b,i)=>{
-    const asset=assets.find(a=>a.id===b.assetId);
-    if(!asset||b.missingFootage||b.placeholderFor)return [];
-    return [{file:asset.path,seconds:asset.kind==="video"?(b.sourceInMs+b.durationMs*.45)/1000:0,name:"Cảnh "+(i+1)+" · "+asset.name}];
-  });
+  const frames=thumbnailFrames(p);
   const sources=frames.length?frames:assets.map(a=>({file:a.path,seconds:a.kind==="image"?0:a.durationMs/2000,name:a.name}));
   function reset(){
     setConcept(undefined);setBackground("");setPreview("");setStatus("");setError("");
@@ -104,11 +112,11 @@ export function ThumbnailStudio({project:p,apply}:{project:Project;apply:(patch:
     let active=true;
     document.fonts.load(font(100),headline.normalize("NFC")).then(()=>{
       if(!active||!canvas.current)return;
-      paint(canvas.current,image,headline);
+      paint(canvas.current,image,headline,saved?.style);
       setPreview(canvas.current.toDataURL("image/jpeg",.9));setError("");
     }).catch(e=>{if(active)setError((e as Error).message);});
     return ()=>{active=false;};
-  },[image,background,headline]);
+  },[image,background,headline,saved?.style]);
   function finish(download:boolean){
     void run("Đang lưu ảnh…",async()=>{
       if(!concept||!preview||!canvas.current)return;
@@ -117,7 +125,7 @@ export function ThumbnailStudio({project:p,apply}:{project:Project;apply:(patch:
         const target=await api.downloadThumbnail(p.id,file,brand+" "+concept.topic);
         setStatus(target?"Đã lưu "+target:"");return;
       }
-      apply({thumbnail:{concept,background,file,headline:headline.trim(),script,source:sourceName}});
+      apply({thumbnail:{concept,background,file,headline:headline.trim(),script,source:sourceName,style:saved?.style}});
       setStatus("Đã chọn ảnh này cho lần xuất tiếp theo.");
     });
   }

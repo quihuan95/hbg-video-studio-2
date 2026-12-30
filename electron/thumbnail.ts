@@ -20,11 +20,16 @@ export function thumbPath(cache:string,id:string,file:string,kind:"base"|"cover"
 }
 export async function analyzeThumbnail(raw:ThumbInput,ask:(prompt:string,schema:unknown,instructions:string)=>Promise<unknown>){
   const input=thumbnailInput.parse(raw);
-  const content=JSON.stringify({BRAND:input.brand,PLATFORM:"TikTok",SCRIPT:input.script,CUSTOM_HEADLINE:input.headline,ASSET_MODE:input.mode});
-  const answer=await ask(content,z.toJSONSchema(conceptSchema,{target:"draft-7"}),conceptInstructions);
-  const parsed=conceptSchema.safeParse(answer);
+  const content=JSON.stringify({BRAND:input.brand,PLATFORM:"TikTok",SCRIPT:input.script,CUSTOM_HEADLINE:input.headline,ASSET_MODE:input.mode,
+    FRAMES:input.frames,REVISION:input.revision});
+  const schema=input.frames?.length?conceptSchema.extend({scene:z.number().int().min(1)}):conceptSchema;
+  const instructions=conceptInstructions+(input.frames?.length?"\nChọn đúng một cảnh trong FRAMES phù hợp nhất với hero_visual, trả số scene.":"")+
+    (input.revision?"\nREVISION.request là yêu cầu chỉnh thumbnail. Giữ chủ đề, nguồn ảnh, ràng buộc và các phần không cần sửa. Chỉ sửa headline_lines nếu được yêu cầu sửa chữ. Khi đổi nền, cập nhật hero_visual, layout và palette theo yêu cầu. Không đổi kịch bản.":"");
+  const answer=await ask(content,z.toJSONSchema(schema,{target:"draft-7"}),instructions);
+  const parsed=schema.safeParse(answer);
   if(!parsed.success)throw new Error("AI trả về concept không hợp lệ. Hãy thử lại.");
-  return {...parsed.data,brand:input.brand,image_mode:input.mode,logo_mode:"none" as const};
+  const {scene,...concept}=parsed.data as Concept & {scene?:number};
+  return {...concept,brand:input.brand,image_mode:input.mode,logo_mode:"none" as const,...(scene?{scene}:{})};
 }
 export async function makeBackground(
   cache:string,id:string,concept:Concept,reference:{file:string;seconds:number}|undefined,refresh:boolean,
