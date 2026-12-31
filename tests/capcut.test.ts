@@ -38,6 +38,14 @@ test("CapCut makes separate text clips with their own voice timestamps within on
  assert.deepEqual(captions.segments.map((segment:{target_timerange:unknown})=>segment.target_timerange),
   [{start:200000,duration:1000000},{start:1750000,duration:2850000}]);
  assert.notEqual(captions.segments[0].material_id,captions.segments[1].material_id);
+ // A legacy Sheet project can still contain one long cue for the whole scene.
+ p.englishSubtitles.groups[0].cues=p.captionCues;
+ const legacy=capcutTimeline({},p,new Map([["a.mp4","copied.mp4"],["voice.mp3","copied.mp3"]]));
+ assert.deepEqual(legacy.materials.texts.map((m:{content:string})=>JSON.parse(m.content).text),["Hello.","Let's start."]);
+ const clips=legacy.tracks.find((t:{name:string})=>t.name==="Subtitles").segments;
+ assert.equal(clips.length,2);
+ assert.equal(clips[0].target_timerange.start,200000);
+ assert.equal(clips[1].target_timerange.start+clips[1].target_timerange.duration,4600000);
 });
 test("CapCut exports source cuts and editable Unicode captions without rendered MP4",()=>{
  const p=createProject();p.duration=5;p.musicEnabled=false;

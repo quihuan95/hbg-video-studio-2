@@ -1,4 +1,4 @@
-import {recordingText,narrationGroups} from "./narration";
+import {recordingText,narrationGroups,subtitleSpans} from "./narration";
 import {spokenVietnamese} from "./pronunciation";
 import {projectShots,type Shot} from "./analyzer";
 import { timeline, voiceSignature, type Project, type Cue } from "./types";
@@ -149,7 +149,7 @@ export interface Alignment {
   character_start_times_seconds: number[];
   character_end_times_seconds: number[];
 }
-export function alignSubtitlePhrases(project: Project, response: {alignment?: Alignment; normalized_alignment?: Alignment}) {
+export function alignSubtitlePhrases(project: Project, response: {alignment?: Alignment; normalized_alignment?: Alignment}, mode:"phrase"|"sentence"="phrase") {
   const text = recordingText(project);
   const alignment = [response.alignment,response.normalized_alignment].find(candidate =>
     candidate?.characters?.join("") === text &&
@@ -160,17 +160,7 @@ export function alignSubtitlePhrases(project: Project, response: {alignment?: Al
   let previousEnd = 0;
   return narrationGroups(project.beats).map(group => {
     const voice = group.voice.trim();
-    // Keep decimal separators inside the same phrase, and attach closing quotes.
-    const boundaries = /[,.!?;:…]+[”’"'»)]*|\n+/gu;
-    const spans: [number, number][] = [];
-    let start = 0;
-    for (const match of voice.matchAll(boundaries)) {
-      const end = match.index + match[0].length;
-      if (/^[.,]$/.test(match[0]) && /\d/.test(voice[match.index-1] || "") && /\d/.test(voice[end] || "")) continue;
-      spans.push([start,end]);
-      start=end;
-    }
-    if(start<voice.length)spans.push([start,voice.length]);
+    const spans=subtitleSpans(voice,mode==="phrase");
     const cues = spans.flatMap(([left,right]) => {
       const raw=voice.slice(left,right), phrase=raw.trim();
       if(!/[\p{L}\p{N}]/u.test(phrase))return [];

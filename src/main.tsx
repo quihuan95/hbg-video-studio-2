@@ -589,19 +589,8 @@ function App() {
     }
     const translated=p.englishSubtitles?.voicePath===p.voicePath?p.englishSubtitles?.groups:undefined;
     const groups=narrationGroups(p.beats);
-    const supplied=groups.flatMap((group,index)=>{
-      if(!group.caption.trim()||!p.scenePlan?.[index]?.caption?.trim()||translated?.some(entry=>entry.index===index))return [];
-      const first=p.captionCues?.[group.i],last=p.captionCues?.[group.last];
-      if(!first||!last)return [];
-      return [{index,voice:group.voice.trim(),cues:[{startMs:first.startMs,endMs:last.endMs,text:group.caption}]}];
-    });
-    if(supplied.length&&p.voicePath){
-      p={...p,englishSubtitles:{voicePath:p.voicePath,groups:[...translated??[],...supplied]}};
-      await api!.save(p);
-      keep(p);
-    }
     const pending=groups.flatMap((group,index)=>
-      group.voice.trim()&&![...translated??[],...supplied].some(entry=>entry.index===index&&entry.voice===group.voice.trim())?[group.i]:[]);
+      group.voice.trim()&&!translated?.some(entry=>entry.index===index&&entry.voice===group.voice.trim())?[group.i]:[]);
     if(pending.length){
       setNotice("Đang căn phụ đề theo giọng đọc…");
       p=await api!.translateCaptions(p,pending);

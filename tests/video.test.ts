@@ -32,6 +32,34 @@ test("English subtitles use each Vietnamese phrase's voice timing within a scene
   assert.deepEqual(exported.slice(0,3).map(c=>c.text), ["It costs 1.5 million,", "right?", "Let's go."]);
   assert.equal(exported[1].startMs, phrases[0][1].startMs);
 });
+test("English sheet sentences keep the Vietnamese pauses, decimal numbers and closing quotes",()=>{
+  const p=fixture();
+  p.beats[0].voice="Xin chào, các bạn. Sẵn sàng chưa? Đi thôi!";
+  const characters=[...recordingText(p)];
+  const starts=characters.map((_,i)=>i/10+(i>=characters.indexOf("S")?0.4:0));
+  const [timing]=alignSubtitlePhrases(p,{alignment:{
+    characters,character_start_times_seconds:starts,character_end_times_seconds:starts.map(t=>t+0.08)
+  }},"sentence");
+  assert.deepEqual(timing.map(c=>c.text),["Xin chào, các bạn.","Sẵn sàng chưa?","Đi thôi!"]);
+  const lines=["Hello, Dr. Green.","“Ready for 1.5 miles?”","Let's go!"];
+  const cues=splitSubtitleCue({text:lines.join(" "),startMs:0,endMs:6000},timing);
+  assert.deepEqual(cues,timing.map((c,i)=>({...c,text:lines[i]})));
+  assert.equal(cues[1].startMs,characters.indexOf("S")*100+400);
+  assert.ok(cues[1].startMs>cues[0].endMs);
+});
+
+test("unmatched captions split within the original cue without overlapping or losing text",()=>{
+  const short={startMs:0,endMs:2000,text:"A. B. Go.Now!"};
+  assert.deepEqual(splitSubtitleCue(short).map(c=>c.text),["A.","B.","Go.","Now!"]);
+  const cue={startMs:123,endMs:3456,text:"Wait…Really?!\nYes. One more\nDone!"};
+  const cues=splitSubtitleCue(cue,[cue]);
+  assert.deepEqual(cues.map(c=>c.text),["Wait…","Really?!","Yes.","One more","Done!"]);
+  assert.equal(cues[0].startMs,cue.startMs);
+  assert.equal(cues.at(-1)!.endMs,cue.endMs);
+  assert.ok(cues.every((c,i)=>c.startMs<c.endMs && (!i || c.startMs===cues[i-1].endMs)));
+  assert.deepEqual(cues.flatMap(c=>splitSubtitleCue(c)),cues);
+});
+
 const fixture = () => ({
   ...createProject(),
   duration: 6,
@@ -222,7 +250,7 @@ test("recording longer than planned borrows free picture time without overlappin
   validateTimeline(p,true);
 });
 
-import {removePicture,narrationGroups,editNarration,narrationCues,recordingText} from "../shared/narration";
+import {removePicture,narrationGroups,editNarration,narrationCues,recordingText,splitSubtitleCue} from "../shared/narration";
 test("a spoken line and its translation stay whole across montage cuts",()=>{
   const p:import("../shared/types").Project=fixture();
   p.beats.forEach(b=>b.planSegment="Hook");
