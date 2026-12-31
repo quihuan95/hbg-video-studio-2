@@ -59,7 +59,7 @@ export const projectSchema = z.object({
   exportMode: z.enum(["capcut","mp4"]).optional(),
   planChat:chatSchema.optional(),
   projectNotes:z.string().max(2000).optional(),
-  briefDocuments:z.array(z.object({name:z.string().max(512),text:text.min(1),enabled:z.boolean()})).max(15).optional(),
+  briefDocuments:z.array(z.object({name:z.string().max(512),text:text.min(1),enabled:z.boolean(),source:z.string().max(4096).optional()})).max(15).optional(),
   briefDraft:text.optional(),
   genre:z.string().trim().max(100).optional(),
   keywordOpacity: z.number().min(0).max(1).optional(),

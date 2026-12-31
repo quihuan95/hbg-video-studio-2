@@ -52,7 +52,9 @@ export function PlanChatPanel({project:p,projects,change,send,choices,choose}:{
   useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight;},[p.planChat]);
   return <section className="card brief-chat">
     <div className="section-heading"><div className="section-icon"><Sparkles size={20}/></div>
-      <div><h2>Trò chuyện với trợ lý dựng video</h2><p>Gửi kịch bản để tự lắp cảnh. Muốn sửa, bạn cứ nhắn ở đây.</p></div>
+      <div><h2>{p.beats.length?"Trợ lý dựng video":"Dựng video từ Google Sheets"}</h2>
+        <p>{p.beats.length?"Nhắn yêu cầu chỉnh sửa hoặc dán link Sheet mới.":"Dán link Sheet để tự chọn footage, tạo voice và lắp phân cảnh."}</p>
+      </div>
     </div>
     {!!turns.length && <div className="brief-log" ref={log} role="log">{turns.map((turn,i)=><React.Fragment key={i}>
       <p>{turn.request}</p><p>{turn.reply}</p>
@@ -98,12 +100,14 @@ export function PlanChatPanel({project:p,projects,change,send,choices,choose}:{
         send(prior?.match?.id,[request,pasted].filter(Boolean).join("\n"));
       }
     }} className="brief-request" aria-label="Tin nhắn cho trợ lý" rows={turns.length?3:5} maxLength={20000}
-      placeholder="Nhập yêu cầu dựng, dán link kịch bản hoặc đường dẫn footage…"
+      placeholder={p.beats.length?"Bạn muốn chỉnh gì trong bản dựng?":"Dán link Google Sheets có tab cần dựng…"}
       value={p.briefDraft??""} onChange={e=>change({briefDraft:e.target.value})}
       onKeyDown={e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing&&!e.repeat){e.preventDefault();submit();}}}/>
     <div className="brief-actions brief-submit-row">
       <small>Ctrl + Enter để gửi</small>
-      <button className="primary" disabled={!request} onClick={submit}><Send size={15}/> Gửi yêu cầu</button>
+      <button className="primary" disabled={!request} onClick={submit}><Send size={15}/>
+        {request.includes("docs.google.com/spreadsheets/")?"Dựng từ Sheet":"Gửi yêu cầu"}
+      </button>
     </div>
   </section>;
 }

@@ -40,7 +40,7 @@ export interface StockItem {
   code:string;
   labels:import("./stock-labels").DisplayLabel[]; asset:Asset; uses:FootageUse[]; tags:string[]; analyzed:number;
 }
-export interface BriefDocument {name:string;text:string;enabled:boolean}
+export interface BriefDocument {name:string;text:string;enabled:boolean;source?:string}
 export type PlanPick = {assetId:string;shotId:string;startMs:number};
 export interface PlanChat {
   footageMode?:boolean;

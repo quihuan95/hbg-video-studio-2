@@ -94,7 +94,7 @@ export function sheetPaths(text:string){
   const rows=table(text);
   const h=rows.findIndex(r=>r.some(c=>timeHeader.test(c)));
   if(h<0)return [];
-  const cols=rows[h].flatMap((c,i)=>/^(source\b|footage\b|đường dẫn\b|nguồn\b)/i.test(c)?[i]:[]);
+  const cols=rows[h].flatMap((c,i)=>/^(source\b|footage\b|đường dẫn\b|nguồn\b|hình ảnh\b)/i.test(c)?[i]:[]);
   const {paths,links}=parseProjectSources(rows.slice(h+1).flatMap(r=>cols.map(i=>r[i])).join("\n"));
   return [...paths,...links];
 }
@@ -106,7 +106,7 @@ export function sheetPlan(text:string,p:Project,library:SceneDefinition[]):PlanC
   if(h<0)return;
   const col=(re:RegExp)=>data[h].findIndex(c=>re.test(c));
   const time=col(timeHeader),name=col(/^phân đoạn/i),visuals=col(/^hình ảnh/i),
-    voice=col(/^(voice[\s-]*over|lời đọc)/i),screen=col(/^(highlight text|text on.screen|chữ màn hình)/i),codes=col(/^(nhóm phân cảnh|mã cảnh)/i);
+    voice=col(/^(voice(?:[\s-]*over)?\b|lời đọc)/i),screen=col(/^(highlight text|text on.screen|chữ màn hình)/i),codes=col(/^(nhóm phân cảnh|mã cảnh)/i);
   const caption=col(/^(eng\s*sub|phụ đề tiếng anh)/i);
   if([visuals,voice].includes(-1))throw new Error("Thiếu cột hình ảnh hoặc lời đọc.");
   const rows:PlanRow[]=[];
@@ -122,7 +122,7 @@ export function sheetPlan(text:string,p:Project,library:SceneDefinition[]):PlanC
     const start=end;end=ms(match[2]);
     const parsed=planRowSchema.safeParse({name:r[name],visuals:r[visuals],voice:r[voice],onScreen:r[screen]??"",
       seconds:(end-start)/1000,...(caption>=0?{caption:r[caption]??""}:{}),
-      ...(codes<0?{codes:"",byDescription:true}:{codes:r[codes]?.toUpperCase()})});
+      ...(!r[codes]?{codes:"",byDescription:true}:{codes:r[codes].toUpperCase()})});
     if(!parsed.success)throw new Error("Kiểm tra dữ liệu phân đoạn "+(rows.length+1)+".");
     rows.push(parsed.data);
   }
